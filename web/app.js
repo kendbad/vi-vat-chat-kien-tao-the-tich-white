@@ -5,12 +5,11 @@ import {Archive,initial,forForm} from './archive.js';
 import {loadAdultFrame} from './adult-frame.js';
 import {beginTissueTouch} from './tissue-touch.js';
 import {SurfaceScore} from './cut-score.js';
-import {createCutGuide,CutTrace} from './cut-guide.js';
+import {ScoreDwell,scoreHoldSlop} from './score-dwell.js';
 import {surfacePin,projectPin,scorePull} from './score-surface.js';
 import {prepareScoreRays} from './score-rays.js';
 import {captureScoreGrip,matchScoreGrip} from './score-grip.js';
 import {tissueTarget,sameTissueTarget} from './tissue-target.js';
-import {denseOrganAtHit} from './dense-target.js';
 import {hitEdit,editGuard,forkTimeline,agePhase,validPhase,firstPhase} from './edits.js';
 import {phaseName,operationName,clockExtent} from './phases.js';
 import {RealmClock,rateFromPosition,DEFAULT_RATE_POSITION} from './realm-clock.js';
@@ -39,7 +38,7 @@ const realmClock=new RealmClock({phase:firstPhase,now:performance.now()});
 let timelinePulse=0,timeRun,frameWait,clockEpoch=0,timeLocks=0,timeFault=false;
 let evaluatedPhase=firstPhase,drawnPhase=firstPhase,drawnScope=null;
 const scoreWindow=3000;
-let armedScore=null,pendingScore=null,scoreTimer;
+let armedScore=null,pendingScore=null,scoreTimer,tissueInputKind,scoreOverlayTicket=null;
 const oldEditHint='Lịch cũ chỉ xem hoặc hoàn tác. Chọn Biến thể mới để tỉa.';
 const pressed=(element,on)=>element.setAttribute('aria-pressed',String(!!on));
 const active=()=>find(book.id);
@@ -253,28 +252,30 @@ function canGrabFragment(){
 function refreshInteractionHint(){
   const hint=$('hint'),coarse=matchMedia('(pointer: coarse)').matches;
   if(book.id==='dense'){
-    const text=holdingTissue?($('cutGuide').hidden?
-      'Giữ mô để quan sát':'Giữ đúng mô · Vuốt qua hai đầu vạch để tỉa'):
+    const text=holdingTissue?'Giữ mô để quan sát':
       canGrabFragment()?'Giữ và kéo mảnh đã rơi để dời.':
       ['beauty','clay'].includes(mode)?'Chạm mô để giữ · Kéo nền trống để xoay':
       coarse?'Kéo để xoay · Chụm trên nền trống để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
     if(hint.textContent!==text)hint.textContent=text;
     return;
   }
+  const touch=holdingTissue?tissueInputKind==='touch':coarse;
   const text=pendingScore?'Đang kiểm tra phần được nắm':
     holdingPiece?'Kéo mảnh · Thả để đặt':
     armedScore?'Nắm phần muốn tách rồi kéo ra':
     holdingTissue?($('cutScore').hidden?
-      coarse?'Giữ một ngón · Rạch bằng ngón kia':'Giữ Shift và kéo để rạch':
-      coarse?'Rạch rồi nhấc ngón rạch':'Rạch rồi nhả Shift'):
+      touch?'Giữ cây · Rạch phần muốn tách bằng ngón kia':'Giữ Shift và kéo để rạch':
+      touch?($('cutScore').classList.contains('waiting')?
+        'Giữ yên để tách và thả · Nhấc để nắm lại':'Nhấc ngón rạch · Nắm phần muốn tách'):
+        'Rạch rồi nhả Shift'):
     canGrabFragment()?'Chạm và kéo mảnh đã rơi để dời.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
-      coarse?'Giữ một ngón · Rạch bằng ngón kia':'Shift + kéo để rạch · Kéo nền trống để xoay':
+      coarse?'Giữ cây · Rạch phần muốn tách bằng ngón kia':'Shift + kéo để rạch · Kéo nền trống để xoay':
     coarse?'Kéo để xoay · Chụm trên nền trống để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
   if(hint.textContent!==text)hint.textContent=text;
 }
 function cancelPlacement(){
-  clearArmed();
+  clearArmed();clearScoreTicket(pendingScore);
   pendingScore=null;
   adapter?.cancelGrab();
 }
@@ -356,93 +357,32 @@ function touchHandle(hit){
   const material=s.inspection.layers.find(o=>o.mesh===hit?.object)?.original;
   return beginTissueTouch(book.id,hit,{originalMaterial:material});
 }
-// Bích Tuyền is a background ecosystem. Its existing selective guide,
-// rock tool and exact V22 authoring/replay are deliberately unchanged.
-function citedGuide(x,y,hit,response,kind){
-  const bounds=cv.getBoundingClientRect(),camera=s.camera,P=hit.object.geometry.attributes.position;
-  const uv=[],world=new Vector3();
-  for(const i of [hit.face.a,hit.face.b,hit.face.c]){
-    world.fromBufferAttribute(P,i).applyMatrix4(hit.object.matrixWorld).project(camera);
-    if(Number.isFinite(world.x)&&Number.isFinite(world.y))
-      uv.push([world.x*bounds.width*.5,-world.y*bounds.height*.5]);
-  }
-  let longest=0,dir=[.97,-.245];
-  for(let i=0;i<uv.length;i++)for(let j=0;j<i;j++){
-    const dx=uv[i][0]-uv[j][0],dy=uv[i][1]-uv[j][1],d=dx*dx+dy*dy;
-    if(d>longest){longest=d;dir=[-dy,dx];}
-  }
-  const distance=Math.max(.00001,camera.position.distanceTo(hit.point));
-  const pixels=response.reach*bounds.height/(2*distance*Math.tan(camera.fov*Math.PI/360));
-  const half=Math.max(19,Math.min(45,pixels*.28||26)),band=kind==='touch'?9:6;
-  for(const direction of [dir,[1,0],[0,1]]){
-    const q=createCutGuide({center:[x,y],direction,half,band});
-    if(q&&[q.a,q.b].every(([px,py])=>px>bounds.left+9&&px<bounds.left+bounds.width-9&&
-       py>bounds.top+9&&py<bounds.top+bounds.height-9))
-      return q;
-  }
-  return null;
-}
-function drawGuide(guide,trace){
-  const overlay=$('cutGuide');
-  overlay.hidden=!guide;
-  if(!guide)return;
-  const {a,b}=guide;
-  const line=overlay.querySelector('line');
-  line.setAttribute('x1',a[0]);line.setAttribute('y1',a[1]);
-  line.setAttribute('x2',b[0]);line.setAttribute('y2',b[1]);
-  for(const [i,c] of [...overlay.querySelectorAll('circle')].entries()){
-    c.setAttribute('cx',i?b[0]:a[0]);c.setAttribute('cy',i?b[1]:a[1]);
-  }
-  overlay.classList.toggle('ready',trace?.ready===true);
-  overlay.classList.toggle('tracing',!!trace?.side);
-}
-function touchDenseGuide(x,y,kind){
-  if(!s||!n||!touchableStudy()||(busy&&!timeRun)||document.hidden||n.flight||
+// Bích Tuyền is a background ecosystem. Its living tissue responds to
+// contact, but newer gestures cannot author cuts to that tissue.
+function touchDense(x,y){
+  if(!s||!n||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
   const hit=organicHit(x,y),response=touchHandle(hit);
   if(!response)return null;
-  const source=s,scope=phaseScope(),id=book.id,displayed=currentTime();
-  const original=tissueTarget(id,hit,response,source.radius);
-  const guide=original&&book.canPrune&&realmClock.rate>=0&&!s.fragments.active.length?
-    citedGuide(x,y,hit,response,kind):null;
-  const trace=guide?new CutTrace(guide):null;
+  const source=s,scope=phaseScope();
   const plane=new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
   const world=new Vector3();
   haltTime();holdingTissue=true;
   n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
   ui.classList.add('holding-tissue');
-  dismissProbe();$('message').hidden=true;
-  drawGuide(guide,trace);paintTime();
+  dismissProbe();$('message').hidden=true;paintTime();
   return {
     move(a,b){
-      trace?.feed([a,b]);if(guide)drawGuide(guide,trace);
       previewMove=()=>s===source&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
     },
-    finish(commit,a,b){
+    finish(){
       previewMove=null;holdingTissue=false;
-      ui.classList.remove('holding-tissue');drawGuide(null);
+      ui.classList.remove('holding-tissue');
       if(response.restore())renderer.shadowMap.needsUpdate=true;
-      requestDraw(0);
-      const selected=commit&&trace?.finish([a,b])&&s===source&&book.canPrune&&realmClock.rate>=0;
-      trace?.cancel();
-      if(selected){
-        afterTimeStops(async()=>{
-          if(phaseScope()!==scope||currentTime()!==displayed||document.hidden||
-             !book.canPrune||realmClock.rate<0||s.fragments.active.length)return;
-          if(!await lockToWholeShape())return;
-          const exact=organicHit(x,y),verified=touchHandle(exact);
-          const canonical=tissueTarget(id,exact,verified,s.radius);
-          verified?.restore();
-          if(!sameTissueTarget(original,canonical)){
-            toast('Mô đã đổi vị trí. Chạm lại đúng phần cần tỉa.');
-            return;
-          }
-          await applySurfaceEdit(exact,false,canonical.organ);
-        });
-      }else{paintTime();wakeTime();}
+      requestDraw(0);paintTime();wakeTime();
     },
     tap(a,b,twice){
       afterTimeStops(()=>phaseScope()===scope?tap(a,b,twice,true):undefined);
@@ -450,27 +390,38 @@ function touchDenseGuide(x,y,kind){
   };
 }
 
-
-function drawScore(line,locked=false){
+function drawScore(line,locked=false,counting=false,waiting=false,ticket=null){
+  scoreOverlayTicket=ticket;
   const overlay=$('cutScore'),bounds=cv.getBoundingClientRect();
   const points=line?.length>1?line.map(pin=>projectPin(pin,s.camera,bounds)):null;
   overlay.hidden=!points||points.some(p=>p===null);
   overlay.classList.toggle('armed',!overlay.hidden&&locked);
-  if(locked)overlay.style.setProperty('--score-window',scoreWindow+'ms');
+  overlay.classList.toggle('counting',!overlay.hidden&&counting);
+  overlay.classList.toggle('waiting',!overlay.hidden&&waiting);
+  if(counting)overlay.style.setProperty('--score-window',scoreWindow+'ms');
   if(overlay.hidden)return;
   overlay.querySelector('polyline').setAttribute('points',points.map(p=>p.join(',')).join(' '));
   const [x,y]=points.at(-1);
   for(const tip of overlay.querySelectorAll('circle')){tip.setAttribute('cx',x);tip.setAttribute('cy',y);}
+}
+function clearScoreTicket(ticket){
+  if(ticket&&scoreOverlayTicket===ticket)drawScore();
 }
 function clearArmed(mark=armedScore){
   if(!mark||armedScore!==mark)return;
   armedScore=null;clearTimeout(scoreTimer);scoreTimer=undefined;
   drawScore();
 }
+function holdArmed(mark){
+  clearTimeout(scoreTimer);scoreTimer=undefined;
+  mark.until=Infinity;drawScore(mark.line,true);
+}
 function setArmed(mark){
   clearArmed();
-  armedScore=mark;haltTime();
-  drawScore(mark.line,true);
+  armedScore=mark;haltTime();holdArmed(mark);paintTime();
+}
+function startScoreWindow(mark){
+  mark.until=performance.now()+scoreWindow;drawScore(mark.line,true,true);
   const expire=()=>{
     if(armedScore!==mark)return;
     const left=mark.until-performance.now();
@@ -478,7 +429,6 @@ function setArmed(mark){
     clearArmed(mark);paintTime();wakeTime();
   };
   scoreTimer=setTimeout(expire,scoreWindow);
-  paintTime();
 }
 const ownerOf=t=>t&&JSON.stringify([t.id,t.part,t.bud,t.organ]);
 function onCanvas([x,y]){
@@ -556,42 +506,54 @@ function carryScorePiece(scene,match){
   };
 }
 function touchTissue(x,y,kind){
-  if(book.id==='dense')return touchDenseGuide(x,y,kind);
+  if(book.id==='dense')return touchDense(x,y);
   if(!s||!n||!living(book.id)||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||pendingScore||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
   const hit=organicHit(x,y),response=touchHandle(hit);
   if(!response)return null;
   const id=book.id,scope=phaseScope(),displayed=currentTime(),source=s,viewMode=mode,session={};
-  const originalGrip=tissueTarget(id,hit,response,source.radius);
+  const initialGrip={screen:[x,y],target:tissueTarget(id,hit,response,source.radius),response};
   const plane=new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
-  const world=new Vector3();
-  let latest=[x,y],trace,cutResponse,attempt,ticket,carry,dual=false,live=true;
+  const world=new Vector3(),dwell=new ScoreDwell();
+  const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<=scoreHoldSlop;
+  let latest=[x,y],trace,cutResponse,attempt,ticket,carry,heldMark,dual=false,handedOff=false,live=true;
   const valid=()=>live&&!document.hidden&&phaseScope()===scope&&mode===viewMode&&
     book.canPrune&&realmClock.rate>=0&&!panel.open&&!n.flight&&!s.fragments.active.length;
-  function preparePull(mark,origin=latest){
+  function preparePull(mark,origin=latest,grip=initialGrip){
     const direct=mark.session===session&&!mark.dual;
     const depthSupport=mark.end.target.part==='Lõi gỗ · vỏ già'||
       mark.end.target.part==='Thân · mạch nước'||mark.end.target.part==='Trục cộng sinh';
-    if(!valid()||!originalGrip||mark.scope!==scope||mark.source!==source||
-       !direct&&!depthSupport&&ownerOf(originalGrip)!==mark.end.owner)return;
+    if(!valid()||!grip.target||mark.scope!==scope||mark.source!==source||
+       !direct&&!depthSupport&&ownerOf(grip.target)!==mark.end.owner)return false;
     const outward=scorePull(mark.line,origin,kind);
-    if(outward)attempt={mark,outward,direct};
+    if(!outward)return false;
+    attempt={mark,outward,direct,grip};return true;
   }
-  if(armedScore&&performance.now()<armedScore.until)preparePull(armedScore);
-  if(armedScore&&!attempt)clearArmed();
-  haltTime();holdingTissue=true;
+  if(armedScore&&performance.now()<armedScore.until&&preparePull(armedScore)){
+    heldMark=armedScore;holdArmed(heldMark);
+  }else if(armedScore)clearArmed();
+  haltTime();holdingTissue=true;tissueInputKind=kind;
   n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
   ui.classList.add('holding-tissue');dismissProbe();$('message').hidden=true;paintTime();
   const restore=()=>{
     previewMove=null;
     if(response.restore())renderer.shadowMap.needsUpdate=true;
   };
-  function requestScore({mark,direct}){
-    if(ticket||armedScore!==mark||performance.now()>=mark.until||!valid())return;
-    ticket={valid:()=>pendingScore===ticket&&valid(),
+  function releaseScoreHold(normal){
+    const mark=heldMark;heldMark=null;
+    if(!mark||armedScore!==mark)return;
+    if(normal)startScoreWindow(mark);
+    else clearArmed(mark);
+  }
+  function requestScore({mark,direct,grip,detachOnly=false,anchor}){
+    if(ticket||!valid()||!detachOnly&&(armedScore!==mark||performance.now()>=mark.until))return;
+    ticket={detachOnly,anchor,tip:mark.end.screen,valid:()=>pendingScore===ticket&&valid(),
       certify:(result,editIndex,at)=>matchScoreGrip(ticket.grip,result,{editIndex,at})};
-    pendingScore=ticket;clearArmed(mark);restore();paintTime();requestDraw(0);
+    pendingScore=ticket;
+    if(detachOnly)drawScore(mark.line,true,false,false,ticket);
+    else clearArmed(mark);
+    restore();paintTime();requestDraw(0);
     afterTimeStops(async()=>{
       if(!ticket.valid()||currentTime()!==displayed||!await lockToWholeShape(ticket)||!ticket.valid())return;
       let cutHit=null,previous=null;
@@ -605,14 +567,20 @@ function touchTissue(x,y,kind){
         previous=exact;
       }
       if(!cutHit)return;
-      const aim=direct?mark.end.screen:[x,y];
-      const exactGrip=organicHit(...aim),target=tissueTarget(id,exactGrip,direct?mark.response:response,s.radius);
-      if(!sameTissueTarget(direct?mark.end.target:originalGrip,target)){
+      const aim=direct?mark.end.screen:grip.screen;
+      const exactGrip=organicHit(...aim),target=tissueTarget(id,exactGrip,direct?mark.response:grip.response,s.radius);
+      if(!sameTissueTarget(direct?mark.end.target:grip.target,target)){
         toast('Phần đang nắm không còn ở đó.');return;
       }
       ticket.grip=captureScoreGrip(id,exactGrip,ray,s.model);
       if(!ticket.grip)return;
-      const ok=await applySurfaceEdit(cutHit,false,mark.end.target.organ,ticket);
+      const ok=await applySurfaceEdit(cutHit,false,ticket);
+      if(detachOnly){
+        if(ok===true){
+          ticket.done=true;holdingTissue=false;ui.classList.remove('holding-tissue');
+        }
+        return;
+      }
       if(ok!==true||!ticket.valid())return;
       carry=carryScorePiece(s,ticket.match);
       if(!carry)return;
@@ -621,13 +589,43 @@ function touchTissue(x,y,kind){
       carry.move(...latest);
     },ticket).finally(()=>{
       if(pendingScore===ticket)pendingScore=null;
+      if(detachOnly)clearScoreTicket(ticket);
       paintTime();wakeTime();
     });
   }
+  function cancelDetachOnly(){
+    if(!ticket?.detachOnly||ticket.done)return;
+    if(pendingScore===ticket)pendingScore=null;
+    clearScoreTicket(ticket);paintTime();
+  }
+  function watchScoreHold(){
+    if(!dual||kind!=='touch'||!trace?.canLock||!valid()){dwell.cancel();return;}
+    const anchor=[...latest];
+    dwell.update(trace,trace.latest.screen,({token,point})=>{
+      if(trace!==token||s!==source||!valid()||!near(latest,anchor)||!near(trace.latest.screen,point)){
+        if(trace===token){drawScore(trace.line);refreshInteractionHint();}
+        return;
+      }
+      const selection=trace.lock();trace=null;
+      if(selection)requestScore({mark:{...selection,response:cutResponse},direct:true,detachOnly:true,anchor});
+      else drawScore();
+    });
+  }
   return {
+    regripScore(a,b){
+      const mark=armedScore;
+      if(!mark?.dual||handedOff||mark.session!==session||mark.source!==s||
+         performance.now()>=mark.until||!valid())return null;
+      const screen=[a,b];
+      const pin=contactPin(id,screen,mark.response,mark.end.owner);
+      if(!pin||!preparePull(mark,screen,{screen,target:pin.target,response:mark.response}))return 'miss';
+      // This is still only an intent to grip. The normal whole-shape
+      // recheck and original detached-surface match authorize the cut.
+      latest=screen;handedOff=true;return 'ready';
+    },
     startScore(a,b,isDual){
+      if(!valid()||ticket||trace||carry||handedOff||!initialGrip.target)return false;
       if(isDual){previewMove=null;clearArmed();attempt=null;}
-      if(!valid()||ticket||trace||carry||!originalGrip)return false;
       // The second finger may score a real supporting neck, which does
       // not necessarily share the gripped organ's bud. Its whole trail
       // still belongs to one true first-visible source.
@@ -648,14 +646,17 @@ function touchTissue(x,y,kind){
       return true;
     },
     scoreMiss(reason){
-      toast(reason==='path'?'Nét rạch phải nằm trên cùng một mô.':'Đã giữ mô. Đặt ngón thứ hai lên chỗ muốn rạch.');
+      toast(reason==='path'?'Đừng kéo nét rạch sang phần khác.':
+        reason==='grip'?'Nắm đúng phần vừa rạch để kéo ra.':'Đã giữ cây. Đặt ngón thứ hai lên phần muốn rạch.');
     },
     scoreMove(a,b){
+      if(ticket?.detachOnly)return !!ticket.done||pendingScore===ticket&&near([a,b],ticket.tip);
       if(!trace||!valid())return false;
-      const ok=trace.move([a,b]);drawScore(trace.line);refreshInteractionHint();
-      return ok;
+      const ok=trace.move([a,b]);watchScoreHold();drawScore(trace.line,false,false,dwell.pending);
+      refreshInteractionHint();return ok;
     },
     endScore(normal,endpoint,pullOrigin){
+      dwell.cancel();cancelDetachOnly();
       if(!trace)return;
       const eligible=normal&&valid()&&trace.canLock;
       // A final small pointer-up sample may invalidate a trace, never
@@ -664,29 +665,39 @@ function touchTissue(x,y,kind){
       if(!selection){trace.cancel();drawScore();}
       trace=null;
       if(!selection){paintTime();return;}
-      const mark={...selection,source,scope,session,dual,response:cutResponse,until:performance.now()+scoreWindow};
+      const mark={...selection,source,scope,session,dual,response:cutResponse};
       if(!dual)latest=pullOrigin??mark.end.screen;
-      setArmed(mark);preparePull(mark,latest);
+      heldMark=mark;setArmed(mark);preparePull(mark,latest);
     },
     move(a,b){
-      latest=[a,b];
+      const before=latest;latest=[a,b];
       if(carry){carry.move(a,b);return;}
-      if(ticket||trace)return;
+      if(ticket){
+        if(ticket.detachOnly&&!near(latest,ticket.anchor))cancelDetachOnly();
+        return;
+      }
+      if(trace){
+        if(!near(latest,before)&&dwell.cancel()){drawScore(trace.line);refreshInteractionHint();}
+        return;
+      }
       if(attempt&&attempt.mark===armedScore&&performance.now()<armedScore.until){
         if(attempt.outward(latest))requestScore(attempt);
         return;
       }
+      if(handedOff||armedScore?.dual&&armedScore.session===session)return;
       previewMove=()=>s===source&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
     },
     scoreTaken:()=>!!ticket,carrying:()=>!!carry,
-    finish(commit,a,b,reason){
-      live=false;
+    releaseScoreHold(normal){releaseScoreHold(normal);paintTime();wakeTime();},
+    finish(commit,a,b,reason,moreHeld){
+      live=false;dwell.cancel();cancelDetachOnly();
       const normal=reason==='drag'||reason==='tap';
       if(carry){carry.finish(normal,a,b);return;}
       if(ticket&&pendingScore===ticket)pendingScore=null;
       if(trace){trace.cancel();drawScore();}
+      if(!moreHeld||!normal)releaseScoreHold(normal);
       if(!normal)clearArmed();
       holdingTissue=false;ui.classList.remove('holding-tissue');restore();
       requestDraw(0);paintTime();wakeTime();
@@ -709,19 +720,26 @@ function editTool(on=false){
   if(mode==='network'||mode==='cut')modeTo('beauty',true);
   const id=book.id,q=book.view;
   const future=q.edits.filter(e=>e.at>agePhase(q.growth)).length;
-  const help=id==='dense'?'Chạm phần đá để đục; giữ mô sống để tỉa theo vạch.':
+  const help=id==='dense'?'Chạm đúng phần đá để đục. Giữ mô sống để quan sát.':
     'Chạm điểm trên mẫu để lấy đi vật chất.';
   toast(help+(future?' Thay đổi mới sẽ thay '+future+' tác động đã ghi sau trạng thái này.':''),0);
 }
-async function applySurfaceEdit(hit,wasTool=false,organ=null,score=null){
+function denseRockToolHit(hit,wasTool){
+  if(!wasTool||!s.inspection.layers.some(o=>o.mesh===hit?.object&&o.original?.userData?.lithic))return false;
+  const loose=viewMeshHit(s.fragments.layer,true);
+  return !loose||loose.distance>hit.distance;
+}
+async function applySurfaceEdit(hit,wasTool=false,score=null){
     if(realmClock.rate<0||!Number.isInteger(currentTime()))return;
     if(!book.canPrune){editTool();toast(oldEditHint);return;}
     const id=book.id,q=book.view,tool='surface';
-    const edit=hitEdit(id,tool,hit,s.radius,q.growth);
-    if(!edit||organ&&(id!=='dense'||denseOrganAtHit(hit)!==organ)){
-      toast('Chọn đúng mô trên bề mặt mẫu.',0);return;
+    if(id==='dense'&&!denseRockToolHit(hit,wasTool)){
+      toast('Chạm vào phần đá lộ ra để đục.',0);return;
     }
-    if(organ)edit.organ=organ;
+    const edit=hitEdit(id,tool,hit,s.radius,q.growth);
+    if(!edit){
+      toast('Chọn đúng phần trên bề mặt mẫu.',0);return;
+    }
     const fork=forkTimeline(q,edit,id);
     if(!fork){
       toast('Chưa ghi được tác động tại trạng thái này. Lịch trước vẫn được giữ.',0);
@@ -737,7 +755,7 @@ async function applySurfaceEdit(hit,wasTool=false,organ=null,score=null){
       const after=fork.discarded?' Hoàn tác có thể phục hồi '+fork.discarded+' tác động cũ phía sau.':'';
       const detached=s.fragments.records.filter(p=>p.editIndex===fork.options.edits.length-1).length;
       const omitted=r.stats.detachedOmitted??0;
-      const fell=detached?(id==='dense'&&!organ?
+      const fell=detached?(id==='dense'?
         ' Hiện '+detached+' mảnh thực vật ở lần này (tối đa 1 mỗi tác động).':
         ' Đã tách '+detached+' mảnh thực vật.'):'';
       const older=omitted?(id==='plant'?
@@ -871,13 +889,17 @@ async function rebuild(id,q,kind='choose',preserve=false,guard,ticket){
     const editIndex=kind==='edit'&&guard?q.edits.length-1:-1;
     const match=score&&editIndex>=0?score.certify(result,editIndex,tick):null;
     if(score&&editIndex>=0&&!match){
-      score.failure='Phần đang nắm không thuộc vết rạch.';return null;
+      score.failure=score.detachOnly?'Nét rạch chưa tách đúng phần đã đánh dấu.':'Phần đang nắm không thuộc vết rạch.';
+      return null;
     }
-    const animateEditIndex=matchMedia('(prefers-reduced-motion: reduce)').matches?-1:editIndex;
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animateEditIndex=reduced?-1:editIndex,hold=match&&!score.detachOnly;
     const next=compose(result,id,innerWidth/innerHeight,{animateEditIndex,
-      holdEditIndex:match?editIndex:-1,holdPieceKey:match?.key,
+      holdEditIndex:hold?editIndex:-1,holdPieceKey:hold?match.key:undefined,
       placement:piece=>placementAt(q,piece,tick)});
-    if(match&&next.fragments.held?.key!==match.key){
+    const loose=match&&score.detachOnly&&next.fragments.records.find(p=>p.key===match.key&&p.editIndex===editIndex);
+    if(hold&&next.fragments.held?.key!==match.key||
+       match&&score.detachOnly&&(!loose||!reduced&&!next.fragments.active.includes(loose))){
       next.dispose();score.failure='Mảnh còn mắc. Thử rạch phần lộ ra.';return null;
     }
     if(match)score.match=match;

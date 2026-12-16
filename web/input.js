@@ -1,10 +1,10 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
 // A held specimen and the transient cutting tip can be different pointers.
-const gripSlop=7,scoreReleaseSlop=2;
+const scoreReleaseSlop=2;
 export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true,canPinchAt=()=>false}){
-  const pointers=new Map(),keys=new Set(),releases=[];
+  const pointers=new Map(),keys=new Set(),parked=new Set(),releases=[];
   const pads={move:[0,0],look:[0,0]};
-  let gesture=null,pinchBlocked=false,grab=null,lastTap=0,lastX=0,lastY=0;
+  let gesture=null,pinchBlocked=false,grab=null,parkedFinish=null,lastTap=0,lastX=0,lastY=0;
   function tapAt(x,y,t,callback=onTap){
     const twice=lastTap&&t-lastTap<320&&Math.hypot(x-lastX,y-lastY)<28;
     lastTap=twice?0:t;lastX=x;lastY=y;
@@ -15,7 +15,9 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     const current=grab;grab=null;
     releaseCapture(current.id);
     if(current.second)releaseCapture(current.second.id);
-    current.handles.finish(commit,x,y,reason);
+    const moreHeld=parked.size>0&&(reason==='tap'||reason==='drag');
+    if(moreHeld)parkedFinish=current.handles.releaseScoreHold??null;
+    current.handles.finish(commit,x,y,reason,moreHeld);
     if(reason==='tap'&&!current.loose&&!current.touchedPair&&current.handles.tap&&stamp-current.at<470)
       tapAt(x,y,stamp,current.handles.tap);
     else lastTap=0;
@@ -24,6 +26,10 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     if(canvas.hasPointerCapture?.(id))canvas.releasePointerCapture(id);
   };
   const cancelGrab=()=>finishGrab(false);
+  const releaseParkedScore=normal=>{
+    const finish=parkedFinish;parkedFinish=null;
+    finish?.(normal);
+  };
   function endScore(current,normal,point,pullOrigin){
     if(current.score===null)return;
     current.score=null;
@@ -34,6 +40,8 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   }
   const clear=()=>{
     cancelGrab();
+    const anchors=[...parked];parked.clear();releaseParkedScore(false);
+    for(const id of anchors)releaseCapture(id);
     pointers.clear();keys.clear();gesture=null;pinchBlocked=false;
     for(const release of releases)release();
     for(const p of Object.keys(pads))pads[p]=[0,0];
@@ -47,7 +55,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   canvas.addEventListener('pointerdown',e=>{
     if(!navigation())return;
-    if(pointers.size>=2){if(e.pointerType==='touch')e.preventDefault();return;}
+    if(pointers.size>=2||parked.size){if(e.pointerType==='touch')e.preventDefault();return;}
     if(grab){
       const current=grab;
       if(current.id===e.pointerId||current.second?.id===e.pointerId)return;
@@ -63,7 +71,19 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       // The accepted first tissue owns the gesture immediately and
       // throughout flexing. Even an invalid second ray cannot open pinch.
       const second={id:e.pointerId,x:e.clientX,y:e.clientY};
+      const regrip=current.handles.regripScore?.(second.x,second.y);
+      if(regrip==='ready'){
+        // The first finger still touches the specimen, but only the
+        // finger on the scored part can now pull, carry and drop it.
+        parked.add(current.id);
+        Object.assign(current,second,{sx:second.x,sy:second.y,started:false,paired:true});
+        canvas.setPointerCapture(second.id);return;
+      }
       current.second=second;
+      if(regrip==='miss'){
+        current.handles.scoreMiss?.('grip');
+        canvas.setPointerCapture(second.id);return;
+      }
       if(current.handles.startScore?.(second.x,second.y,true)===true){
         current.score=second.id;current.paired=true;
       }else current.handles.scoreMiss?.('target');
@@ -136,6 +156,13 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     }
   });
   const release=e=>{
+    if(parked.delete(e.pointerId)){
+      releaseCapture(e.pointerId);
+      const normal=e.type==='pointerup';
+      if(!normal)cancelGrab();
+      if(!parked.size)releaseParkedScore(normal);
+      return;
+    }
     if(grab){
       const current=grab;
       if(e.pointerId===current.second?.id){
@@ -149,7 +176,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       const reason=e.type==='pointerup'?(moved?'drag':'tap'):'cancel';
       if(reason!=='cancel'){
         if(current.score===current.id)endScore(current,scoreRelease(e,current),[e.clientX,e.clientY]);
-        else if(current.second)endScore(current,Math.hypot(e.clientX-current.x,e.clientY-current.y)<=gripSlop);
+        else if(current.second)endScore(current,false); // Only lift of the scoring finger locks its line.
       }
       finishGrab(reason==='drag',e.clientX,e.clientY,reason,e.timeStamp);return;
     }

@@ -89,7 +89,6 @@ test('Original tree actions score actual surfaces and separate only after a new 
   assert.doesNotMatch(html,/id="bore"|id="treeTools"|data-operation="(?:matter|bore-through|crosscut)"/);
   assert.match(html,/id="edit"[^>]* hidden><span>Đục mẫu<\/span>/);
   assert.match(html,/id="cutScore" hidden/);
-  assert.match(app,/if\(book.id==='dense'\)return touchDenseGuide\(x,y,kind\)/);
   assert.match(app,/canScore:\(\)=>living\(book.id\)/);
   assert.match(app,/edit\.hidden=living\(book.id\)/);
   assert.match(app,/onTissue:touchTissue/);
@@ -102,4 +101,23 @@ test('Original tree actions score actual surfaces and separate only after a new 
   assert.match(app,/Lịch cũ/);
   assert.equal(phaseName(id,15,{},true),'Cây non đã bén rễ');
   assert.doesNotMatch(app,/action\('bore'|toolsPanel|tool==='crosscut'|tool==='bore-through'/);
+});
+
+test('Bích Tuyền keeps physical plant touch and its stone tool, but exposes no new plant-cut route',()=>{
+  const html=readFileSync('web/index.html','utf8'),app=readFileSync('web/app.js','utf8');
+  assert.doesNotMatch(html,/id="cutGuide"/);
+  assert.doesNotMatch(app,/touchDenseGuide|citedGuide|CutTrace|canonical\.organ/);
+  assert.match(app,/if\(book.id==='dense'\)return touchDense\(x,y\)/);
+  const touch=app.slice(app.indexOf('function touchDense('),app.indexOf('function drawScore('));
+  assert.match(touch,/response\.move\(/);
+  assert.match(touch,/response\.restore\(/);
+  assert.doesNotMatch(touch,/applySurfaceEdit|forkTimeline/);
+  assert.match(app,/id==='dense'&&!denseRockToolHit\(hit,wasTool\)/);
+});
+
+test('Bích Tuyền recognizes original object-valued lithic metadata worn across materials',()=>{
+  const app=readFileSync('web/app.js','utf8');
+  const rockGate=app.slice(app.indexOf('function denseRockToolHit('),app.indexOf('async function applySurfaceEdit('));
+  assert.match(rockGate,/o\.original\??\.userData\?\.lithic/);
+  assert.doesNotMatch(rockGate,/lithic\s*===\s*true/);
 });

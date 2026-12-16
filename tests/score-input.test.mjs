@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attachInput} from '../web/input.js';
 
-function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true}={}){
+function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true,regripScore,watchHold=false}={}){
   const calls=[],capture=new Set();
   globalThis.window=new EventTarget();
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null,querySelectorAll:()=>[]});
@@ -13,10 +13,12 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
   const nav={zoom:()=>calls.push('pinch'),pan:()=>{},rotate:()=>calls.push('orbit'),stop(){}};
   const handles={
     move:(x,y)=>calls.push(['move',x,y]),
-    finish:(ok,x,y,why)=>calls.push(['finish',ok,x,y,why]),
+    finish:(ok,x,y,why,held)=>{calls.push(['finish',ok,x,y,why]);if(watchHold)calls.push(['held',held]);},
     startScore:(x,y,dual)=>{calls.push(['score',x,y,dual]);return !dual||secondary;},
     scoreMove:(x,y)=>{calls.push(['trace',x,y]);return validMove(x,y);},
     endScore:normal=>calls.push(['end',normal]),
+    releaseScoreHold:watchHold?(normal=>calls.push(['released',normal])):undefined,
+    regripScore:(x,y)=>regripScore?.(x,y),
     scoreTaken:()=>taken,carrying:()=>carrying
   };
   const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,canPinchAt:blank,onInteraction(){},
@@ -202,4 +204,101 @@ test('legacy Bích transport does not take Shift from existing camera controls',
   a.pointer('pointerdown',{kind:'touch',id:2,x:259,at:300});a.pointer('pointermove',{kind:'touch',id:2,x:281,at:330});
   a.pointer('pointerup',{kind:'touch',x:152,at:350});
   assert.deepEqual(a.calls,[['move',152,400],['finish',true,152,400,'drag']]);
+});
+
+test('a locked mark permits the scoring finger to re-grip while the first stays, then only it can carry',()=>{
+  for(const anchorFirst of [true,false]){
+    const a=fixture({regripScore:x=>x===263?'ready':null}),kind='touch';
+    a.pointer('pointerdown',{id:1,kind});
+    a.pointer('pointerdown',{id:2,kind,x:254});
+    a.pointer('pointermove',{id:2,kind,x:258});
+    a.pointer('pointermove',{id:2,kind,x:263});
+    a.pointer('pointerup',{id:2,kind,x:263});
+    const prefix=a.calls.length;
+    a.pointer('pointerdown',{id:3,kind,x:263});
+    assert.deepEqual([...a.capture],[1,3]);
+    assert.equal(a.calls.length,prefix,'the re-grip cannot replace the mark or start a cut');
+    a.pointer('pointermove',{id:1,kind,x:160});
+    assert.equal(a.calls.length,prefix,'the anchor cannot drive the marked part');
+    if(anchorFirst)a.pointer('pointerup',{id:1,kind,x:160});
+    a.pointer('pointermove',{id:3,kind,x:279});
+    a.commit();
+    a.pointer('pointerup',{id:3,kind,x:279});
+    assert.deepEqual(a.calls.slice(prefix),[['move',279,400],['finish',true,279,400,'drag']]);
+    if(!anchorFirst){
+      a.pointer('pointerdown',{id:4,kind,x:320});a.pointer('pointerdown',{id:5,kind,x:350});
+      a.pointer('pointermove',{id:5,kind,x:370});
+      assert(!a.calls.includes('pinch')&&!a.calls.includes('orbit'));
+      a.pointer('pointerup',{id:1,kind,x:160});
+    }
+    assert.equal(a.capture.size,0);
+  }
+});
+
+test('a wrong second re-grip preserves the locked score, never converting the gesture to camera',()=>{
+  let locked=false;
+  const a=fixture({regripScore:x=>locked?(x===263?'ready':'miss'):null}),kind='touch';
+  a.pointer('pointerdown',{id:1,kind});
+  a.pointer('pointerdown',{id:2,kind,x:254});
+  a.pointer('pointermove',{id:2,kind,x:263});
+  a.pointer('pointerup',{id:2,kind,x:263});
+  locked=true;
+  const prefix=a.calls.length;
+  a.pointer('pointerdown',{id:3,kind,x:301});
+  a.pointer('pointermove',{id:3,kind,x:329});
+  a.pointer('pointerup',{id:3,kind,x:329});
+  assert.deepEqual(a.calls.slice(prefix),[]);
+  assert.deepEqual([...a.capture],[1]);
+  a.pointer('pointerdown',{id:4,kind,x:263});
+  a.pointer('pointermove',{id:4,kind,x:280});
+  a.pointer('pointercancel',{id:4,kind,x:280});
+  assert.deepEqual(a.calls.slice(prefix),[['move',280,400],['finish',false,280,400,'cancel']]);
+  a.pointer('pointerup',{id:1,kind});
+  assert.equal(a.capture.size,0);
+});
+
+test('a parked anchor cancellation cancels its re-gripped part without a drop',()=>{
+  const a=fixture({regripScore:x=>x===263?'ready':null}),kind='touch';
+  a.pointer('pointerdown',{id:1,kind});
+  a.pointer('pointerdown',{id:2,kind,x:254});
+  a.pointer('pointermove',{id:2,kind,x:263});
+  a.pointer('pointerup',{id:2,kind,x:263});
+  a.pointer('pointerdown',{id:3,kind,x:263});
+  a.pointer('pointermove',{id:3,kind,x:279});
+  a.pointer('pointercancel',{id:1,kind});
+  assert.deepEqual(a.calls.at(-1),['finish',false,279,400,'cancel']);
+  assert.equal(a.capture.size,0);
+});
+
+test('the scorer must lift normally before any pull: lifting the anchor first cannot lock a line',()=>{
+  const a=fixture(),kind='touch';
+  a.pointer('pointerdown',{id:1,kind});
+  a.pointer('pointerdown',{id:2,kind,x:254});
+  a.pointer('pointermove',{id:2,kind,x:259});
+  a.pointer('pointermove',{id:2,kind,x:263});
+  a.pointer('pointermove',{id:2,kind,x:263,y:421});
+  assert(!a.calls.some(c=>c[0]==='move'||c[0]==='end'));
+  a.pointer('pointerup',{id:1,kind});
+  assert.deepEqual(a.calls.slice(-2),[['end',false],['finish',true,140,400,'drag']]);
+  a.pointer('pointerup',{id:2,kind,x:263,y:421});
+  assert.equal(a.capture.size,0);
+});
+
+test('the valid mark keeps its live hold until the final participating finger really releases',()=>{
+  for(const normal of [true,false]){
+    const a=fixture({regripScore:x=>x===263?'ready':null,watchHold:true}),kind='touch';
+    a.pointer('pointerdown',{id:1,kind});
+    a.pointer('pointerdown',{id:2,kind,x:254});
+    a.pointer('pointermove',{id:2,kind,x:259});
+    a.pointer('pointermove',{id:2,kind,x:263});
+    a.pointer('pointerup',{id:2,kind,x:263});
+    a.pointer('pointerdown',{id:3,kind,x:263});
+    a.pointer('pointerup',{id:3,kind,x:263});
+    assert.deepEqual(a.calls.at(-1),['held',true]);
+    assert.deepEqual([...a.capture],[1]);
+    assert(!a.calls.some(c=>c[0]==='released'));
+    a.pointer(normal?'pointerup':'pointercancel',{id:1,kind});
+    assert.deepEqual(a.calls.at(-1),['released',normal]);
+    assert.equal(a.capture.size,0);
+  }
 });
