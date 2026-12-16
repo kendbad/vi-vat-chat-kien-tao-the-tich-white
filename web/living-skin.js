@@ -448,6 +448,10 @@ export function skinGrowth(w,emit){
       stats.leaderTag=a.seed
     }
     if(a.trauma)stats.scarMaturity=Math.max(stats.scarMaturity||0,smooth(a.trauma.duration/STEM_SCAR_SPAN))
+    // Only the outer wall of the primary trunk. Caps, cavities, socket
+    // welds and child axes must not inherit its score ownership. The
+    // compactor renumbers vertices but never reorders these triangles.
+    const wallStart=skin.tris.length/3
     for(let i=begin;i<a.last;i++){
       const A=rings[i],B=rings[i+1]
       for(let j=0;j<n;j++){
@@ -456,6 +460,7 @@ export function skinGrowth(w,emit){
         skin.tri(A[j],A[k],B[j]);skin.tri(A[k],B[k],B[j])
       }
     }
+    if(w.id==='tree'&&a===w.base)skin.trunkFaces=[wallStart,skin.tris.length/3]
     // Conductive centre remains beneath the carved wall.
     const hue=a.tag==='root'?[.52,.26,.073]:a.order>2?[.25,.78,.47]:[1,.65,.18]
     const tunnels=wounds.filter(q=>q.through)

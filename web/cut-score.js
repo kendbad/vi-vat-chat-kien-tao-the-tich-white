@@ -131,7 +131,21 @@ export class SurfaceScore {
         if(++this.#checked>limit)return this.#seeking?this.cancel():this.#leaveSurface();
         const xy=t===1?b:[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
         const pin=this.#read(xy,this.#latest,this.#seeking);
-        if(!pin)return this.#seeking?this.cancel():this.#leaveSurface();
+        if(!pin){
+          if(this.#seeking)return this.cancel();
+          if(this.#state==='active'&&this.#preservePrefix&&this.#segmentCuts&&this.#latest?.restartAfterRidge){
+            // A glancing ridge can end a tiny invalid prefix partway
+            // through one input packet. Retry this exact ray as a fresh
+            // contact on the same owner, not a chord across that step.
+            // A lockable prefix still wins. Keep all sample/move budgets.
+            this.#markMove();
+            if(!this.canLock&&++this.#checked<=limit){
+              const fresh=this.#read(xy,null);
+              if(fresh){this.#actualMoves=0;this.#startAt(fresh);continue;}
+            }
+          }
+          return this.#leaveSurface();
+        }
         if(this.#seeking){
           if(pin.air===true){this.#airPoint=pin.screen;continue;}
           this.#seeking=false;this.#ownerKnown=Object.hasOwn(pin,'owner');this.#owner=pin.owner;

@@ -70,6 +70,7 @@ function asMesh(group,name,data,roughness,parts,kind,sapling){
   if(sapling)mat.userData.sapling=sapling
   const body=new THREE.Mesh(geo,mat)
   body.name=name;body.castShadow=body.receiveShadow=true
+  if(data.trunkFaces)body.userData.trunkFaces=data.trunkFaces
   group.add(body)
   if(kind)dressLiving(body)
   const grid=geo.attributes.position.array,faces=geo.index.array

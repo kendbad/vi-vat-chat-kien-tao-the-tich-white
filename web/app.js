@@ -11,7 +11,7 @@ import {prepareScoreRays} from './score-rays.js';
 import {scoreEdgeConnected,proveAdjacentScorePath} from './score-continuity.js';
 import {scoreFaceMask} from './score-face-mask.js';
 import {captureScoreGrip,matchScoreGrip} from './score-grip.js';
-import {tissueTarget,sameTissueTarget} from './tissue-target.js';
+import {tissueTarget,sameTissueTarget,scoreOwner as ownerOf} from './tissue-target.js';
 import {hitEdit,editGuard,forkTimeline,agePhase,validPhase,firstPhase} from './edits.js';
 import {phaseName,operationName,clockExtent} from './phases.js';
 import {RealmClock,rateFromPosition,DEFAULT_RATE_POSITION} from './realm-clock.js';
@@ -436,7 +436,6 @@ function startScoreWindow(mark){
   };
   scoreTimer=setTimeout(expire,scoreWindow);
 }
-const ownerOf=t=>t&&JSON.stringify([t.id,t.part,t.bud,t.organ]);
 function onCanvas([x,y]){
   const box=cv.getBoundingClientRect();
   if(!(x>=box.left&&x<box.left+box.width&&y>=box.top&&y<box.top+box.height))return false;
@@ -469,7 +468,7 @@ function contactPin(id,screen,response,owner,previous,cached,allowAir=false){
         return null;
     }
   }
-  return {...pin,target,hit};
+  return {...pin,target,hit,restartAfterRidge:target.scoreAxis==='trunk'};
 }
 function scoreSampler(id,response){
   const radius=20;
