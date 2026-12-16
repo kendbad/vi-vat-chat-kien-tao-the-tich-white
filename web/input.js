@@ -1,5 +1,7 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
-export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue}){
+// A held specimen and the transient cutting tip can be different pointers.
+const gripDelay=140,gripSlop=7,scoreReleaseSlop=2;
+export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true}){
   const pointers=new Map(),keys=new Set(),releases=[];
   const pads={move:[0,0],look:[0,0]};
   let gesture=null,grab=null,lastTap=0,lastX=0,lastY=0;
@@ -11,13 +13,25 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   const finishGrab=(commit,x=grab?.x,y=grab?.y,reason='cancel',stamp)=>{
     if(!grab)return;
     const current=grab;grab=null;
-    if(canvas.hasPointerCapture?.(current.id))canvas.releasePointerCapture(current.id);
+    releaseCapture(current.id);
+    if(current.second)releaseCapture(current.second.id);
     current.handles.finish(commit,x,y,reason);
     if(reason==='tap'&&!current.loose&&current.handles.tap&&stamp-current.at<470)
       tapAt(x,y,stamp,current.handles.tap);
     else lastTap=0;
   };
+  const releaseCapture=id=>{
+    if(canvas.hasPointerCapture?.(id))canvas.releasePointerCapture(id);
+  };
   const cancelGrab=()=>finishGrab(false);
+  function endScore(current,normal,point,pullOrigin){
+    if(current.score===null)return;
+    current.score=null;
+    current.handles.endScore?.(normal,point,pullOrigin);
+  }
+  function scoreRelease(e,last){
+    return e.type==='pointerup'&&Math.hypot(e.clientX-last.x,e.clientY-last.y)<=scoreReleaseSlop;
+  }
   const clear=()=>{
     cancelGrab();
     pointers.clear();keys.clear();gesture=null;
@@ -31,24 +45,51 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};
   };
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
+  function transferToPinch(current,second){
+    grab=null;
+    current.handles.finish(false,current.x,current.y,'cancel');
+    for(const pointer of [current,second]){
+      pointers.set(pointer.id,{x:pointer.x,y:pointer.y,t:pointer.at,d:99,pan:false});
+      if(!canvas.hasPointerCapture?.(pointer.id))canvas.setPointerCapture(pointer.id);
+    }
+    gesture=pair();onInteraction();
+  }
   canvas.addEventListener('pointerdown',e=>{
     if(!navigation()||pointers.size>=2)return;
     if(grab){
-      if(grab.loose||grab.started||e.pointerType!=='touch'||grab.id===e.pointerId)return;
-      // A second finger before any manipulation is an intentional zoom.
-      // Cancel the soft press rather than cutting or stranding old input.
-      const first=grab;
-      cancelGrab();
-      canvas.setPointerCapture(first.id);
-      pointers.set(first.id,{x:first.x,y:first.y,t:first.at,d:99,pan:false});
+      const current=grab;
+      if(!current.enhanced){
+        if(current.loose||current.started||e.pointerType!=='touch'||current.id===e.pointerId)return;
+        transferToPinch(current,{id:e.pointerId,x:e.clientX,y:e.clientY,at:e.timeStamp});
+        return;
+      }
+      if(current.id===e.pointerId||current.second?.id===e.pointerId||
+         current.loose||current.handles.carrying?.())return;
+      if(e.pointerType!=='touch'||current.kind!=='touch'||current.paired){
+        // Extra input cannot advance a prepared score. An installed carry,
+        // like an ordinary loose drag, keeps the original gripping pointer.
+        if(current.paired||current.score!==null||current.handles.scoreTaken?.())cancelGrab();
+        return;
+      }
+      const second={id:e.pointerId,x:e.clientX,y:e.clientY,at:e.timeStamp};
+      if(!current.started&&e.timeStamp-current.at>=gripDelay&&
+         current.handles.startScore?.(second.x,second.y,true)===true){
+        current.second=second;current.score=second.id;current.paired=true;
+        current.holdX=current.x;current.holdY=current.y;
+        canvas.setPointerCapture(second.id);e.preventDefault();return;
+      }
+      transferToPinch(current,second);return;
     }
-    if(!pointers.size&&e.button===0&&!e.shiftKey){
+    const enhanced=canScore();
+    if(!pointers.size&&e.button===0&&(enhanced||!e.shiftKey)){
       const loose=onGrab?.(e.clientX,e.clientY);
       const handles=loose||onTissue?.(e.clientX,e.clientY,e.pointerType);
       if(handles){
         e.preventDefault();
-        grab={id:e.pointerId,handles,sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY,
-          at:e.timeStamp,loose:!!loose,started:false};
+        grab={id:e.pointerId,kind:e.pointerType,enhanced,handles,sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY,
+          at:e.timeStamp,loose:!!loose,started:false,score:null,paired:false,second:null};
+        if(enhanced&&!loose&&e.pointerType!=='touch'&&e.shiftKey&&handles.startScore?.(grab.x,grab.y,false)===true)
+          grab.score=grab.id;
         canvas.setPointerCapture(e.pointerId);if(loose||!handles.tap)lastTap=0;return;
       }
     }
@@ -59,10 +100,34 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   });
   canvas.addEventListener('pointermove',e=>{
     if(grab){
-      if(e.pointerId!==grab.id)return;
-      grab.x=e.clientX;grab.y=e.clientY;
-      if(!grab.started)grab.started=Math.hypot(grab.x-grab.sx,grab.y-grab.sy)>3;
-      if(grab.started)grab.handles.move(grab.x,grab.y);
+      const current=grab,primary=e.pointerId===current.id,second=current.second;
+      if(!primary&&e.pointerId!==second?.id)return;
+      const part=primary?current:second;
+      part.x=e.clientX;part.y=e.clientY;
+      if(primary){
+        if(!current.started)current.started=Math.hypot(current.x-current.sx,current.y-current.sy)>3;
+        if(second&&!current.handles.scoreTaken?.()&&
+           Math.hypot(current.x-current.holdX,current.y-current.holdY)>gripSlop){
+          transferToPinch(current,second);return;
+        }
+        // On some platforms the first pointermove without Shift arrives
+        // before keyup. That still ends the line, never authors a cut.
+        if(current.score===current.id&&!e.shiftKey){
+          endScore(current,true,undefined,[current.x,current.y]);return;
+        }
+      }
+      if(current.score===e.pointerId){
+        const samples=e.getCoalescedEvents?.()??[];
+        for(const p of [...samples,e]){
+          if(current.handles.scoreMove?.(p.clientX,p.clientY)===false){
+            endScore(current,false);
+            if(second)transferToPinch(current,second);
+            break;
+          }
+        }
+      }else if(primary&&(current.started||current.paired)){
+        current.handles.move(current.x,current.y);
+      }
       return;
     }
     const n=navigation(),p=pointers.get(e.pointerId);if(!p||!n)return;
@@ -79,13 +144,24 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   });
   const release=e=>{
     if(grab){
-      if(e.pointerId!==grab.id)return;
-      const moved=grab.started||Math.hypot(e.clientX-grab.sx,e.clientY-grab.sy)>3;
+      const current=grab;
+      if(e.pointerId===current.second?.id){
+        const second=current.second;current.second=null;
+        endScore(current,scoreRelease(e,second),[e.clientX,e.clientY]);
+        releaseCapture(e.pointerId);return;
+      }
+      if(e.pointerId!==current.id)return;
+      const moved=current.started||current.paired||current.score!==null||
+        Math.hypot(e.clientX-current.sx,e.clientY-current.sy)>3;
       const reason=e.type==='pointerup'?(moved?'drag':'tap'):'cancel';
+      if(reason!=='cancel'){
+        if(current.score===current.id)endScore(current,scoreRelease(e,current),[e.clientX,e.clientY]);
+        else if(current.second)endScore(current,Math.hypot(e.clientX-current.x,e.clientY-current.y)<=gripSlop);
+      }
       finishGrab(reason==='drag',e.clientX,e.clientY,reason,e.timeStamp);return;
     }
     const p=pointers.get(e.pointerId);if(!p)return;
-    pointers.delete(e.pointerId);gesture=null;
+    pointers.delete(e.pointerId);gesture=null;releaseCapture(e.pointerId);
     if(!p.pan&&e.type==='pointerup'&&p.d<7&&e.timeStamp-p.t<470)
       tapAt(p.x,p.y,e.timeStamp);
   };
@@ -121,7 +197,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   window.addEventListener('blur',clear);
   document.addEventListener('visibilitychange',clear);
   window.addEventListener('keydown',e=>{
-    if(e.metaKey||e.ctrlKey||e.altKey||e.target.closest('input,textarea,select,[contenteditable]'))return;
+    if(e.metaKey||e.ctrlKey||e.altKey||(typeof e.target?.closest==='function'&&e.target.closest('input,textarea,select,[contenteditable]')))return;
     if(document.querySelector('dialog[open]'))return;
     if(grab){
       if(e.code==='Escape'){e.preventDefault();cancelGrab();onShortcut(e.code);}
@@ -132,7 +208,11 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       keys.add(e.code);e.preventDefault();onInteraction();
     }else if(!e.repeat)onShortcut(e.code);
   });
-  window.addEventListener('keyup',e=>keys.delete(e.code));
+  window.addEventListener('keyup',e=>{
+    keys.delete(e.code);
+    if(grab&&grab.score===grab.id&&!e.shiftKey&&
+       (e.key==='Shift'||e.code==='ShiftLeft'||e.code==='ShiftRight'))endScore(grab,true);
+  });
   const axis=(a,b,p=0)=>Math.max(-1,Math.min(1,Number(keys.has(a))-Number(keys.has(b))+p));
   function update(dt){
     const n=navigation();if(!n)return;

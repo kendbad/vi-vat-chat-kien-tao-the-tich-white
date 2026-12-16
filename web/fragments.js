@@ -5,6 +5,8 @@ import {agePhase,validPhase} from './edits.js';
 import {preparePlacement} from './fragment-placement.js';
 
 const tissue=new Set(['tree','plant','fantasy','dense']);
+const launchQuaternion=[0,0,0,1];
+const worldPivot=p=>Array.isArray(p)&&p.length===3&&p.every(v=>Number.isFinite(v)&&Math.abs(v)<1e7);
 
 export function fragmentOptions(id,options){
   const phase=agePhase(options?.growth);
@@ -92,18 +94,27 @@ function supportPoints(object,unpose){
 // Manually chosen views are preserved by the ordinary caller.
 export const keepDetachedFraming=(previous,newRadius,stage,editIndex)=>
   Number.isFinite(previous)&&newRadius<previous*.78&&
-    !!stage.active?.some(piece=>piece.editIndex===editIndex);
+    (stage.held?.editIndex===editIndex||!!stage.active?.some(piece=>piece.editIndex===editIndex));
 
 export class StageFragments {
-  constructor({scene,pieces=[],phase,groundY,host,solidPoints,clay,plan,pose,settle,placement,animateEditIndex=-1}){
+  constructor({scene,pieces=[],phase,groundY,host,solidPoints,clay,plan,pose,settle,placement,animateEditIndex=-1,
+    holdEditIndex=-1,holdPieceKey}){
     this.layer=new T.Group();
     this.layer.name='Mô thực vật đã tách';
-    this.records=[];this.active=[];this.bounds=new T.Box3();this.clay=clay;this.pose=pose;
+    this.records=[];this.active=[];this.held=null;this.elapsed=0;
+    this.bounds=new T.Box3();this.clay=clay;this.pose=pose;this.plan=plan;
     this.groundY=groundY;this.groundAt=host&&pieces.length?rockSupport(host,solidPoints):null;
     if(!validPhase(phase))return;
     const handled=new Set();
     const groundAt=this.groundAt;
-    for(const {key,at,editIndex,anchor,object} of pieces){
+    // A replay, an already placed body and an ambiguous multi-piece birth
+    // are not implicit requests to capture someone else's geometry.
+    const requested=Number.isSafeInteger(holdEditIndex)&&holdEditIndex>=0?pieces.filter(p=>
+      p?.editIndex===holdEditIndex&&p.at===phase&&p.object?.isObject3D&&typeof p.key==='string'&&p.key&&
+      (holdPieceKey===undefined||p.key===holdPieceKey)):[];
+    const allowed=requested.length===1?requested[0]:null;
+    for(const piece of pieces){
+      const {key,at,editIndex,anchor,object}=piece;
       if(!validPhase(at)||at>phase||!object?.isObject3D||typeof key!=='string'||!key||handled.has(key))continue;
       handled.add(key);
       const points=supportPoints(object);
@@ -121,7 +132,15 @@ export class StageFragments {
       const alreadyPlaced=placement?.({key,at,editIndex});
       const falling=!alreadyPlaced&&editIndex===animateEditIndex&&
         box.min.y>=groundY-1.e-6*Math.max(1,box.getSize(new T.Vector3()).length());
-      const program=falling||!settle?plan(params):null;
+      const carryParams={points,anchor:initial,key,groundY,groundAt:groundAt??undefined};
+      const launchSupport=piece===allowed&&!alreadyPlaced?preparePlacement({
+        ...carryParams,quaternion:launchQuaternion
+      }):null;
+      // Do not offer a hold on a source that already begins under the
+      // V22 floor/structural host. This remains a vertical-support test,
+      // not fragment-to-fragment collision or a new terrain solver.
+      const holding=launchSupport!==null&&initial[1]>=launchSupport.heightAt(initial[0],initial[2]);
+      const program=falling&&!holding||!settle?plan(params):null;
       const motion=new T.Group(),pivot=new T.Group(),materials=[];
       pivot.position.fromArray(initial).negate();pivot.add(object);motion.add(pivot);
       object.traverse(mesh=>{
@@ -132,12 +151,18 @@ export class StageFragments {
       });
       const record={key,editIndex,at,motion,program,materials,object,box,anchor:initial};
       this.records.push(record);
-      const animate=falling&&program.duration>0;
+      const animate=falling&&!holding&&program.duration>0;
       const end=program?pose(program,Infinity):settle(params);
       this.paint(record,end);
       if(alreadyPlaced)this.move(record,alreadyPlaced.x,alreadyPlaced.z,points);
       this.bounds.union(this.boundsOf(record));
-      if(animate){this.bounds.union(box);this.active.push(record);this.apply(record,0);}
+      if(holding){
+        record.carry={ordinary:params,release:carryParams,launchSupport,
+          restSupport:preparePlacement({...carryParams,quaternion:end.quaternion})};
+        this.held=record;
+        this.paint(record,{position:initial,quaternion:launchQuaternion,settled:false});
+        this.bounds.union(box);
+      }else if(animate){this.bounds.union(box);this.active.push(record);this.apply(record,0);}
       this.layer.add(motion);
     }
     if(this.records.length)scene.add(this.layer);
@@ -152,7 +177,17 @@ export class StageFragments {
     for(const record of this.records)this.bounds.union(this.boundsOf(record));
   }
   pick(ray,retained){
-    if(!this.layer.visible||this.active.length||!this.records.length)return null;
+    return this.held||this.active.length?null:this.raycast(ray,retained);
+  }
+  pickBirth(ray,retained,editIndexOrKey){
+    const held=this.held;
+    if(!held||editIndexOrKey!==undefined&&editIndexOrKey!==held.editIndex&&editIndexOrKey!==held.key||
+       held.motion.position.toArray().some((v,k)=>v!==held.anchor[k]))return null;
+    const found=this.raycast(ray,retained);
+    return found?.record===held?found:null;
+  }
+  raycast(ray,retained){
+    if(!this.layer.visible||!this.records.length)return null;
     function shown(o){for(;o;o=o.parent)if(!o.visible)return false;return true;}
     this.layer.updateWorldMatrix(true,true);
     const hit=ray.intersectObject(this.layer,true).find(h=>shown(h.object));
@@ -166,7 +201,7 @@ export class StageFragments {
     return null;
   }
   move(record,x,z,sourcePoints){
-    if(!Number.isFinite(x)||!Number.isFinite(z))return false;
+    if(record===this.held||!Number.isFinite(x)||!Number.isFinite(z))return false;
     if(!record.support){
       // Remove only presentation, not the original geometry's matrices.
       const points=sourcePoints??supportPoints(record.object,this.poseMatrix(record).invert());
@@ -179,19 +214,53 @@ export class StageFragments {
     return true;
   }
   previewPlacement(record,x,z){
-    return this.layer.visible&&!this.active.length&&this.records.includes(record)&&this.move(record,x,z);
+    return this.layer.visible&&!this.held&&!this.active.length&&this.records.includes(record)&&this.move(record,x,z);
   }
   restorePreview(record,position){
-    if(this.records.includes(record))record.motion.position.copy(position);
+    if(record!==this.held&&this.records.includes(record))record.motion.position.copy(position);
+  }
+  previewCarry(record,pivot){
+    if(!record||this.held!==record||!this.layer.visible||!worldPivot(pivot))return false;
+    const [x,y,z]=pivot,{launchSupport,restSupport}=record.carry;
+    if(!(y>=Math.max(launchSupport.heightAt(x,z),restSupport.heightAt(x,z))))return false;
+    record.motion.position.fromArray(pivot);
+    return true;
+  }
+  dropCarry(record,elapsed=this.elapsed){
+    if(!record||this.held!==record||!Number.isFinite(elapsed)||elapsed<0)return null;
+    const pivot=record.motion.position.toArray();
+    if(!worldPivot(pivot))return null;
+    const moved=pivot.some((v,k)=>v!==record.anchor[k]);
+    const {ordinary,release}=record.carry;
+    const program=this.plan(moved?{...release,releasePosition:pivot}:ordinary);
+    const end=this.pose(program,Infinity);
+    const {key,editIndex,at}=record;
+    // One immutable playback for this one record. Other active bodies
+    // remain on their original stage-relative clocks.
+    delete record.carry;
+    this.held=null;
+    record.program=program;
+    record.started=Math.max(elapsed,this.elapsed);
+    if(program.duration>0){this.active.push(record);this.paint(record,this.pose(program,0));}
+    else this.paint(record,end);
+    const [x,,z]=end.position;
+    return {key,editIndex,at,moved,x,z,position:end.position,quaternion:end.quaternion,duration:program.duration};
+  }
+  cancelCarry(record,elapsed=this.elapsed){
+    if(!record||this.held!==record||!Number.isFinite(elapsed)||elapsed<0)return null;
+    record.motion.position.fromArray(record.anchor);
+    return this.dropCarry(record,elapsed);
   }
   apply(record,t){
-    return this.paint(record,this.pose(record.program,t));
+    const age=record.started===undefined?t:Math.max(0,t-record.started);
+    return this.paint(record,this.pose(record.program,age));
   }
   paint(record,{position,quaternion,settled}){
     record.motion.position.fromArray(position);record.motion.quaternion.fromArray(quaternion);
     return settled;
   }
   step(t){
+    if(Number.isFinite(t)&&t>=0)this.elapsed=Math.max(this.elapsed,t);
     if(!this.active.length)return false;
     this.active=this.active.filter(record=>!this.apply(record,t));
     return true;
@@ -203,6 +272,7 @@ export class StageFragments {
       for(const [mesh,original] of materials)mesh.material=mode==='clay'?this.clay:original;
   }
   restore(){
+    if(this.held){delete this.held.carry;this.held=null;}
     for(const {materials} of this.records)for(const [mesh,original] of materials)mesh.material=original;
   }
 }

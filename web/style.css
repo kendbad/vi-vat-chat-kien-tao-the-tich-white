@@ -337,3 +337,13 @@ summary{color:var(--soft);font-size:.88rem}
 #cutGuide.tracing{color:#f6e4bd}
 #cutGuide.ready{color:#c0f4d7}
 #cutGuide.ready line{stroke-dasharray:none}
+#cutScore{position:absolute;inset:0;z-index:4;pointer-events:none;color:#ffe0a7}
+#cutScore svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 1px 2px #041318)}
+#cutScore polyline{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#cutScore .score-tip{fill:currentColor}
+#cutScore .score-life{display:none;fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:1;transform-box:fill-box;transform-origin:center;rotate:-90deg}
+#cutScore.armed{color:#bdf5d8;animation:score-fade var(--score-window,3s) linear forwards}
+#cutScore.armed .score-life{display:block;animation:score-life var(--score-window,3s) linear forwards}
+@keyframes score-fade{0%,65%{opacity:1}100%{opacity:.32}}
+@keyframes score-life{to{stroke-dashoffset:1}}
+@media(prefers-reduced-motion:reduce){#cutScore.armed,#cutScore.armed .score-life{animation:none}}

@@ -18,6 +18,9 @@
   <div id="cutGuide" hidden aria-hidden="true">
     <svg focusable="false"><line></line><circle r="4"></circle><circle r="4"></circle></svg>
   </div>
+  <div id="cutScore" hidden aria-hidden="true">
+    <svg focusable="false"><polyline></polyline><circle class="score-tip" r="2.5"></circle><circle class="score-life" pathLength="1" r="6"></circle></svg>
+  </div>
   <header>
     <div class="brand">
       <img src="./mark.svg" width="42" height="42" alt="">
@@ -119,7 +122,7 @@
     <section>
       <h3>Đồng hồ Diễn hóa</h3>
       <p id="timelineHelp">Kéo sang phải để thời gian tiến, sang trái để lùi. Đưa về 0× để dừng. Khi dùng bàn phím, chọn thanh rồi bấm phím mũi tên để đổi tốc độ. Đi ngược thời gian chỉ để xem, không xóa dấu đã lưu. Nhấn giữ trực tiếp vào mảnh đã nằm yên rồi kéo để đặt lại.</p>
-      <p>Với mảnh đã rơi, chọn Dời mảnh rồi kéo trên nền. Vị trí mới được giữ từ lúc đặt. Hoàn tác trả lại vị trí trước. Lịch Thiên Dung cũ vẫn xem và hoàn tác được; chọn Biến thể mới để tỉa cây theo mẫu khôi phục.</p>
+      <p>Với mảnh đã rơi, nắm trực tiếp rồi kéo trên nền. Vị trí mới được giữ từ lúc đặt. Hoàn tác trả lại vị trí trước. Lịch Thiên Dung cũ vẫn xem và hoàn tác được; chọn Biến thể mới để tỉa cây theo mẫu khôi phục.</p>
       <dl id="timelineList"></dl><p id="timelineNote"></p>
     </section>
     <section id="measure">
@@ -136,7 +139,7 @@
       <p>Chạm mẫu để đo mật độ, chạm hai lần để tiến sát. Kéo để xoay. Chụm hai ngón để thu phóng và kéo hai ngón để dịch góc nhìn.</p>
       <p>Phi hành: cần trái di chuyển, cần phải hướng nhìn. Đẩy nhẹ để đi chậm, giữ sâu để lấy đà. Nhả cần để hãm.</p>
       <p>Máy tính: W A S D di chuyển, Q E hạ và nâng khi bay, phím mũi tên đổi hướng nhìn. F chuyển cách bay, H ẩn giao diện, R về mẫu.</p>
-      <p>Với mô còn liền cây, hãy giữ trực tiếp để cảm nhận mô. Muốn tỉa, đưa ngón tay đến một đầu vạch rồi vuốt dọc qua đầu đối diện. Rời vạch hoặc thả giữa chừng không tỉa. Kéo vùng trống mới xoay cảnh.</p>
+      <p>Giữ trực tiếp để cảm nhận mô còn liền cây. Với Thiên Dung, Trúc Liên và Vân San Hô, dùng chuột: giữ Shift rồi kéo nút trái để rạch. Dùng cảm ứng: một ngón giữ, ngón kia rạch. Khi nét đã hiện, nhả Shift hoặc nhấc ngón rạch. Trong 3 giây, giữ hoặc nắm lại đúng phần rồi kéo ra để tách; chỉ giữ yên không tỉa. Mảnh được thả khi nhả tay. Bích Tuyền vẫn dùng vạch tỉa cũ. Kéo vùng trống để xoay.</p>
       <p>Đá, khoáng và nền đá Bích Tuyền giữ nút Đục mẫu. Tác động được ghi vào lúc đang xem; nếu có lịch sau đó, can thiệp mới thay đoạn tương lai. Hoàn tác phục hồi lịch trước đó.</p>
       <p>Đơn sắc giữ nguyên mô hình, bỏ màu, vân và lớp vật liệu chi tiết. Không chế độ nào dùng hậu kỳ làm mờ viền hay dựng thêm chi tiết.</p>
     </section>

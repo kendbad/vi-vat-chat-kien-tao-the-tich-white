@@ -108,27 +108,33 @@ function support(P,q,x,z,floor,groundAt){
   return H;
 }
 
-function prepare({points,anchor,key,groundY=0,groundAt,gravity=9.81}){
+function prepare({points,anchor,key,groundY=0,groundAt,gravity=9.81,releasePosition}){
   if(!Number.isFinite(groundY))throw new RangeError('Cao độ nền không hợp lệ.');
   if(!(gravity>0)||!Number.isFinite(gravity))throw new RangeError('Gia tốc rơi không hợp lệ.');
   if(groundAt!=null&&typeof groundAt!=='function')throw new TypeError('Cần hàm cao độ nền.');
   const {anchor:A,local,mean,radius}=acquire(points,anchor);
+  // Geometry remains in the original authored frame. A hand-released
+  // pivot may begin somewhere else without recentering its actual tissue.
+  const carried=releasePosition!=null,R=carried?Array.from(releasePosition):A;
+  if(R.length!==3||!R.every(Number.isFinite))throw new RangeError('Vị trí thả mảnh không hợp lệ.');
   if(!Number.isFinite(radius))throw new RangeError('Phạm vi mảnh cây không hợp lệ.');
   const random=seedFor(key),az=random()*TAU,heading=[cos(az),0,sin(az)];
   const roll=(random()-.5)*.42,qYaw=[0,sin(roll/2),0,cos(roll/2)];
   const rest=unit(qmul(qYaw,qfrom(broadNormal(local,mean,heading),Y)),I);
-  const y0=support(local,I,A[0],A[2],groundY,groundAt);
+  const y0=support(local,I,R[0],R[2],groundY,groundAt);
   // A small amount of reproducible release slip. No horizontal impulse from
   // external collisions, and no continuous force after the piece settles.
-  const drift=(.16+.12*random())*radius+.055*sqrt(radius*max(0,A[1]-y0));
-  const X=A[0]+heading[0]*drift,Z=A[2]+heading[2]*drift;
+  // A held drop preserves the chosen x/z so the existing placed-piece
+  // record can restore the exact same rest. Birth falls keep their slip.
+  const drift=carried?0:(.16+.12*random())*radius+.055*sqrt(radius*max(0,R[1]-y0));
+  const X=carried?R[0]:R[0]+heading[0]*drift,Z=carried?R[2]:R[2]+heading[2]*drift;
   const yEnd=support(local,rest,X,Z,groundY,groundAt);
-  return {A,local,radius,groundY,groundAt,gravity,heading,rest,y0,yEnd,drift,X,Z};
+  return {A,R,carried,local,radius,groundY,groundAt,gravity,heading,rest,y0,yEnd,drift,X,Z};
 }
 
 export function planFragmentFall(input){
-  const {A,local,radius,groundY,groundAt,gravity,heading,rest,y0,yEnd,drift}=prepare(input);
-  const firstContact=max(.11,sqrt(2*max(0,A[1]-min(y0,yEnd))/gravity));
+  const {A,R,carried,local,radius,groundY,groundAt,gravity,heading,rest,y0,yEnd,drift}=prepare(input);
+  const firstContact=max(.11,sqrt(2*max(0,R[1]-min(y0,yEnd))/gravity));
   const relax=.24+min(.29,.065*sqrt(radius));
   const duration=firstContact+relax;
   if(!Number.isFinite(duration))throw new RangeError('Đường rơi vượt phạm vi hữu hạn.');
@@ -142,9 +148,9 @@ export function planFragmentFall(input){
     const turn=.73*u*u*(3-2*u)+.27*v*v*(3-2*v);
     const q=i===0?I:i===N?rest:slerp(I,rest,turn);
     const w=clamp(t/duration),d=(1-exp(-3*w))/(1-exp(-3));
-    const x=A[0]+heading[0]*drift*d,z=A[2]+heading[2]*drift*d;
+    const x=carried?R[0]:R[0]+heading[0]*drift*d,z=carried?R[2]:R[2]+heading[2]*drift*d;
     const ySupport=i===0?y0:i===N?yEnd:support(local,q,x,z,groundY,groundAt);
-    const y=i===0?A[1]:i===N?yEnd:max(A[1]-.5*gravity*t*t,ySupport);
+    const y=i===0?R[1]:i===N?yEnd:max(R[1]-.5*gravity*t*t,ySupport);
     frames.push({position:[x,y,z],quaternion:q.slice()});
   }
   const curvature=[];
@@ -159,7 +165,7 @@ export function planFragmentFall(input){
   // A caller who can cheaply query an actual local host height may opt in
   // to support-check those vertices during the transient replay instead.
   return {anchor:A,duration,frames,curvature,groundY,
-    conform:groundAt||A[1]<y0?{local,groundAt}:null};
+    conform:groundAt||R[1]<y0?{local,groundAt}:null};
 }
 
 export function fragmentPose(plan,t=Infinity){

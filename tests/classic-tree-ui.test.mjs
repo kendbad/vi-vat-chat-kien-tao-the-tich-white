@@ -84,14 +84,18 @@ test('Biến thể mới and URL change preserve all 24 prior old snapshots plus
   assert.deepEqual(protectedTrail.slice(0,25),[...historical,v7]);
 });
 
-test('Original tree actions use a deliberate attached guide; old events remain inspectable',()=>{
+test('Original tree actions score actual surfaces and separate only after a new pull; old events remain inspectable',()=>{
   const html=readFileSync('web/index.html','utf8'),app=readFileSync('web/app.js','utf8');
   assert.doesNotMatch(html,/id="bore"|id="treeTools"|data-operation="(?:matter|bore-through|crosscut)"/);
   assert.match(html,/id="edit"[^>]* hidden><span>Đục mẫu<\/span>/);
-  assert.match(html,/id="cutGuide" hidden/);
+  assert.match(html,/id="cutScore" hidden/);
+  assert.match(app,/if\(book.id==='dense'\)return touchDenseGuide\(x,y,kind\)/);
+  assert.match(app,/canScore:\(\)=>living\(book.id\)/);
   assert.match(app,/edit\.hidden=living\(book.id\)/);
   assert.match(app,/onTissue:touchTissue/);
-  assert.match(app,/trace\?\.finish\(\[a,b\]\)/);
+  assert.match(app,/trace\.lock\(\)/);
+  assert.match(app,/if\(attempt\.outward\(latest\)\)requestScore\(attempt\)/);
+  assert.match(app,/clearArmed\(mark\).*wakeTime\(\)/s);
   assert.equal(html.match(/id="realmSpeed"/g)?.length,1);
   assert.doesNotMatch(html,/id="phase(?:Slider|Play|Marks)"/);
   assert.match(app,/operationName\(a.id,e.tool\)/);

@@ -121,7 +121,7 @@ function contact(model,box,center,radius,fixedY){
   shadow.name='Tiếp xúc nền';
   return shadow;
 }
-export function compose(result,id,aspect=1.6,{animateEditIndex=-1,placement}={}){
+export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,holdPieceKey,placement}={}){
   const scene=new T.Scene(),model=result.object;
   scene.add(model);
   model.updateMatrixWorld(true);
@@ -149,7 +149,7 @@ export function compose(result,id,aspect=1.6,{animateEditIndex=-1,placement}={})
   const target=center.clone();
   const inspection=new Inspection({scene,model,structure:result.structure,box,center,radius,result,id});
   const fragments=new StageFragments({scene,pieces,phase:result.stats?.phase,
-    groundY:stableFloor??box.min.y-radius*.0006,host,solidPoints,clay:inspection.mat.clay,animateEditIndex,
+    groundY:stableFloor??box.min.y-radius*.0006,host,solidPoints,clay:inspection.mat.clay,animateEditIndex,holdEditIndex,holdPieceKey,
     plan:planFragmentFall,pose:fragmentPose,settle:settleFragment,placement});
   const frameBox=box.clone().union(fragments.bounds),frameCenter=frameBox.getCenter(new V());
   let frameRadius=Math.max(.001,frameBox.getSize(new V()).length()/2);
