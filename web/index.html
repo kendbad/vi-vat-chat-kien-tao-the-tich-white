@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0a151a">
+  <meta name="description" content="Khảo sát bảy hình thái phát sinh từ vi vật chất. Xoay, mở mặt cắt, đổi kỳ hình thành và tự bay qua mẫu.">
+  <title>Vi vật chất · Phòng tạo hình thể tích</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="preload" href="./vendor/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./vendor/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main id="lab" aria-label="Phòng tạo hình thể tích">
+  <canvas id="scene" aria-label="Hình thái 3D. Kéo nền trống để xoay. Chụm hai ngón hoặc lăn chuột để thu phóng." tabindex="0"></canvas>
+  <div id="shade" aria-hidden="true"></div>
+  <div id="cutGuide" hidden aria-hidden="true">
+    <svg focusable="false"><line></line><circle r="4"></circle><circle r="4"></circle></svg>
+  </div>
+  <header>
+    <div class="brand">
+      <img src="./mark.svg" width="42" height="42" alt="">
+      <div><span>Vi vật chất</span><small>Phòng tạo hình</small></div>
+    </div>
+    <nav id="modes" aria-label="Cách quan sát"></nav>
+    <div class="top-actions">
+      <button id="fly" data-icon="flight" aria-pressed="false" title="Bật hoặc tắt phi hành (F)">Phi hành</button>
+      <button class="round" id="hide" data-icon="hide" title="Ẩn giao diện (H)" aria-label="Ẩn giao diện"></button>
+      <button class="round" id="settings" data-icon="tune" title="Thiết lập, hướng dẫn và đo hiệu năng" aria-label="Thiết lập, hướng dẫn và đo hiệu năng"></button>
+    </div>
+  </header>
+  <nav id="samples" aria-label="Bảy mẫu hình thái"></nav>
+  <section id="section" hidden aria-label="Điều chỉnh mặt cắt">
+    <label for="slice">Mặt cắt</label>
+    <input type="range" id="slice" min="2" max="98" value="50">
+    <output id="sliceValue" for="slice">50%</output>
+  </section>
+  <div id="legend" hidden aria-label="Mật độ vật chất tương đối"><span>Thưa</span><i></i><span>Đặc</span></div>
+  <div id="view-tools" role="group" aria-label="Góc nhìn">
+    <button aria-label="Phóng to" title="Phóng to" data-icon="more" id="zoomIn"></button>
+    <button aria-label="Thu nhỏ" title="Thu nhỏ" data-icon="less" id="zoomOut"></button>
+    <button aria-label="Về góc ban đầu" title="Về góc ban đầu (R)" data-icon="home" id="home"></button>
+    <button aria-label="Xoay tự động" title="Xoay tự động" data-icon="turn" id="turn" aria-pressed="false"></button>
+  </div>
+  <div class="editor">
+    <button id="edit" data-icon="tool" aria-pressed="false" hidden><span>Đục mẫu</span></button>
+    <button id="undo" data-icon="undo" aria-label="Hoàn tác" title="Hoàn tác thay đổi gần nhất" disabled></button>
+  </div>
+  <div id="specimen">
+    <div class="type" id="type">Đại cổ thụ</div>
+    <h1 id="name">Thiên Dung</h1>
+    <div id="dimensions" data-icon="scale"><span>Đang tính kích thước</span></div>
+  </div>
+  <section id="parameters" aria-label="Diễn hóa và mã mẫu">
+    <div class="phase-block">
+      <span id="phaseLabel">Diễn hóa</span>
+      <output id="phaseValue" aria-live="off"></output>
+    </div>
+    <div class="realm-clock" role="group" aria-labelledby="phaseLabel">
+      <div class="realm-caption">
+        <label for="realmSpeed">Tốc độ</label>
+        <output id="realmRate" for="realmSpeed" aria-live="off">+1×</output>
+      </div>
+      <input id="realmSpeed" type="range" min="-91" max="91" step="1" value="4" aria-label="Tốc độ thời gian Diễn hóa" aria-valuetext="+1×" aria-describedby="timelineHelp" disabled>
+      <div class="realm-scale" aria-hidden="true"><span>−200×</span><span>0×</span><span>+200×</span></div>
+      <p id="realmStatus" aria-live="off"></p>
+    </div>
+    <div class="variant-row">
+      <button id="seed" title="Nhập mã để tái tạo mẫu">Mã <span>1731</span></button>
+      <button id="shuffle" data-icon="dice" title="Tạo biến thể mới (N)">Biến thể mới</button>
+    </div>
+  </section>
+  <div id="hint" aria-hidden="true">Kéo để xoay <b>·</b> Cuộn để phóng <b>·</b> Chọn điểm để đo</div>
+  <div id="variant-hint" hidden></div>
+  <div id="sticks" hidden>
+    <div class="stick" data-stick="move"><i></i><span>Di chuyển</span></div>
+    <button id="return" data-icon="home">Về mẫu</button>
+    <div class="stick" data-stick="look"><i></i><span>Hướng nhìn</span></div>
+  </div>
+  <footer>
+    <button id="buildInfo" title="Thông tin bản dựng">Lab A <span id="hash"></span></button>
+    <button id="perf" data-icon="chart"><span>Đo hiệu năng</span></button>
+  </footer>
+  <button class="round" hidden id="show" data-icon="eye" aria-label="Hiện giao diện" title="Hiện giao diện (H)"></button>
+  <div id="probe" hidden><i></i><div><strong></strong><span></span></div></div>
+  <div id="message" hidden role="status"></div>
+  <div id="busy" aria-live="polite">
+    <img src="./mark.svg" width="56" height="56" alt="">
+    <span>Đang tạo hình thể tích…</span>
+  </div>
+  <div id="error" role="alert" hidden>
+    <h2>Chưa mở được cảnh 3D</h2><p></p>
+    <button data-reload>Tải lại</button>
+  </div>
+  <noscript>Cần bật JavaScript để dựng mẫu 3D trong trình duyệt.</noscript>
+</main>
+<dialog id="drawer" aria-labelledby="drawerTitle">
+  <div class="drawer-top">
+    <h2 id="drawerTitle">Phòng tạo hình</h2>
+    <form method="dialog"><button class="round" data-icon="close" aria-label="Đóng"></button></form>
+  </div>
+  <div class="drawer-body">
+    <section>
+      <h3 id="sampleName"></h3>
+      <p id="description"></p>
+      <dl id="details"></dl>
+      <p id="study"></p>
+    </section>
+    <section>
+      <h3>Tái tạo biến thể</h3>
+      <form id="seedForm">
+        <label for="seedNo">Mã mẫu</label>
+        <input type="number" inputmode="numeric" id="seedNo" min="1" max="999999999" step="1" required>
+        <button>Áp dụng</button>
+      </form>
+      <p id="saveInfo"></p>
+    </section>
+    <section>
+      <h3>Đồng hồ Diễn hóa</h3>
+      <p id="timelineHelp">Kéo sang phải để thời gian tiến, sang trái để lùi. Đưa về 0× để dừng. Khi dùng bàn phím, chọn thanh rồi bấm phím mũi tên để đổi tốc độ. Đi ngược thời gian chỉ để xem, không xóa dấu đã lưu. Nhấn giữ trực tiếp vào mảnh đã nằm yên rồi kéo để đặt lại.</p>
+      <p>Với mảnh đã rơi, chọn Dời mảnh rồi kéo trên nền. Vị trí mới được giữ từ lúc đặt. Hoàn tác trả lại vị trí trước. Lịch Thiên Dung cũ vẫn xem và hoàn tác được; chọn Biến thể mới để tỉa cây theo mẫu khôi phục.</p>
+      <dl id="timelineList"></dl><p id="timelineNote"></p>
+    </section>
+    <section id="measure">
+      <h3>Đo hiệu năng</h3>
+      <p>Trong lúc đo, cảnh vẽ liên tục ở độ phân giải hiện tại. Dữ liệu chỉ nằm trên thiết bị.</p>
+      <dl id="frameData"></dl>
+      <div class="actions">
+        <button id="record">Bắt đầu đo</button>
+        <button id="export" data-icon="download">Tải JSON</button>
+      </div>
+    </section>
+    <section>
+      <h3>Thao tác</h3>
+      <p>Chạm mẫu để đo mật độ, chạm hai lần để tiến sát. Kéo để xoay. Chụm hai ngón để thu phóng và kéo hai ngón để dịch góc nhìn.</p>
+      <p>Phi hành: cần trái di chuyển, cần phải hướng nhìn. Đẩy nhẹ để đi chậm, giữ sâu để lấy đà. Nhả cần để hãm.</p>
+      <p>Máy tính: W A S D di chuyển, Q E hạ và nâng khi bay, phím mũi tên đổi hướng nhìn. F chuyển cách bay, H ẩn giao diện, R về mẫu.</p>
+      <p>Với mô còn liền cây, hãy giữ trực tiếp để cảm nhận mô. Muốn tỉa, đưa ngón tay đến một đầu vạch rồi vuốt dọc qua đầu đối diện. Rời vạch hoặc thả giữa chừng không tỉa. Kéo vùng trống mới xoay cảnh.</p>
+      <p>Đá, khoáng và nền đá Bích Tuyền giữ nút Đục mẫu. Tác động được ghi vào lúc đang xem; nếu có lịch sau đó, can thiệp mới thay đoạn tương lai. Hoàn tác phục hồi lịch trước đó.</p>
+      <p>Đơn sắc giữ nguyên mô hình, bỏ màu, vân và lớp vật liệu chi tiết. Không chế độ nào dùng hậu kỳ làm mờ viền hay dựng thêm chi tiết.</p>
+    </section>
+    <section>
+      <h3>Volumetric Micro-Matter</h3>
+      <p>Lab A · Kiến tạo thể tích từ vi vật chất</p>
+      <p id="buildText"></p>
+      <details><summary>Thư viện và giấy phép</summary><p><a href="./vendor/THREE-LICENSE.txt">Three.js 0.169.0</a> · <a href="./vendor/manrope-LICENSE.txt">Manrope</a> · <a href="./vendor/newsreader-LICENSE.txt">Newsreader</a></p></details>
+    </section>
+  </div>
+</dialog>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
