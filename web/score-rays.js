@@ -1,6 +1,7 @@
 // The score gesture may need several real first-hit rays per pointer event.
 // Only an immutable score view is supported. This is an index filter, not a
 // simplified collider: stock r169 intersects the original vertex attributes.
+import {makeScoreSegmentCuts} from './score-segment.js';
 import {BufferAttribute,BufferGeometry,Matrix4,Mesh,Object3D,Raycaster,Vector2} from './vendor/three.module.js';
 
 const finite2=p=>p?.length===2&&Number.isFinite(p[0])&&Number.isFinite(p[1]);
@@ -149,12 +150,16 @@ export function prepareScoreRays(camera,rect,center,roots,radius=64){
     if(invalid)return;
     entries.push(meshes);
   }
+  const within=screen=>finite2(screen)&&screen[0]>=region[0]&&screen[0]<=region[1]&&
+    screen[1]>=region[2]&&screen[1]<=region[3];
+  const sameView=currentRect=>rectKeys.every(k=>currentRect?.[k]===fixedRect[k])&&
+    camera.projectionMatrix.equals(projection)&&camera.projectionMatrixInverse.equals(inverse)&&
+    camera.matrixWorld.equals(cameraWorld)&&camera.matrixWorldInverse.equals(cameraInverse)&&
+    nodes.every(s=>s.valid());
+  const cuts=makeScoreSegmentCuts(entries,view,fixedRect,
+    camera.isOrthographicCamera?projection.elements[14]:null,Math.sign(cameraInverse.determinant()));
   function hits(raycaster,screen,currentRect=rect){
-    if(!finite2(screen)||screen[0]<region[0]||screen[0]>region[1]||screen[1]<region[2]||screen[1]>region[3]||
-       !rectKeys.every(k=>currentRect?.[k]===fixedRect[k])||raycaster?.camera!==camera||
-       !camera.projectionMatrix.equals(projection)||!camera.projectionMatrixInverse.equals(inverse)||
-       !camera.matrixWorld.equals(cameraWorld)||!camera.matrixWorldInverse.equals(cameraInverse)||
-       !nodes.every(s=>s.valid()))return;
+    if(!within(screen)||raycaster?.camera!==camera||!sameView(currentRect))return;
     temp.setFromCamera(ndc.set(px(screen[0]),py(screen[1])),camera);
     if(!raycaster.ray.origin.equals(temp.ray.origin)||!raycaster.ray.direction.equals(temp.ray.direction))return;
     return entries.map(meshes=>{
@@ -171,7 +176,9 @@ export function prepareScoreRays(camera,rect,center,roots,radius=64){
       return best;
     });
   }
-  return {triangles,candidates,hits,hit(raycaster,screen,rect){
+  return {triangles,candidates,hits,scoreSegmentCuts(from,to,currentRect=rect){
+    if(within(from)&&within(to)&&sameView(currentRect))return cuts(from,to);
+  },hit(raycaster,screen,rect){
     const result=hits(raycaster,screen,rect);
     if(!result)return;
     let best=null;

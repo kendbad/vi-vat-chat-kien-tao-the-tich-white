@@ -21,7 +21,7 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
     regripScore:(x,y)=>regripScore?.(x,y),
     scoreTaken:()=>taken,carrying:()=>carrying
   };
-  const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,canPinchAt:blank,onInteraction(){},
+  const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,isBlankAt:blank,onInteraction(){},
     onTissue:()=>tissue?handles:null,onGrab:()=>loose?{move:handles.move,finish:handles.finish}:null,
     onTap(){},onShortcut(){}});
   function pointer(type,{x=140,y=400,id=1,kind='mouse',shift=false,button=0,at=100}={}){
@@ -87,13 +87,13 @@ test('the immediate or already-flexed attached grip reserves the second touch fo
     a.pointer('pointerdown',{kind,at:100});
     if(flexed)a.pointer('pointermove',{kind,x:150,at:104});
     a.pointer('pointerdown',{kind,id:2,x:255,at:110});
-    a.pointer('pointermove',{kind,id:2,x:260,at:128});
+    a.pointer('pointermove',{kind,id:2,x:260,y:405,at:128});
     a.pointer('pointermove',{kind,x:161,at:136});
     a.pointer('pointermove',{kind,id:2,x:266,at:144});
     a.pointer('pointerup',{kind,id:2,x:266,at:150});
     assert.deepEqual([...a.capture],[1]);
     assert.deepEqual(a.calls.filter(c=>Array.isArray(c)&&['score','trace','end'].includes(c[0])),
-      [['score',255,400,true],['trace',260,400],['trace',266,400],['end',true]]);
+      [['score',255,400,true],['trace',260,405],['trace',266,400],['end',true]]);
     assert(!a.calls.includes('pinch')&&!a.calls.includes('orbit'));
     assert(!a.calls.some(c=>c[0]==='finish'));
     a.pointer('pointerup',{kind,x:161,at:172});
@@ -118,29 +118,51 @@ test('wrong initial second hits and a broken score stay with the attached grip, 
   }
 });
 
-test('pinch admits only two blank starts in either order; occupancy is latched at down',()=>{
-  for(const occupied of [[],[110],[220],[110,220]]){
-    const seen=[],a=fixture({tissue:false,blank:x=>{seen.push(x);return !occupied.includes(x);}}),kind='touch';
-    a.pointer('pointerdown',{kind,x:110,id:1});
-    a.pointer('pointerdown',{kind,x:220,id:2});
-    a.pointer('pointermove',{kind,x:230,id:2});
-    a.pointer('pointermove',{kind,x:125,id:1});
-    assert.deepEqual(seen,[110,220]);
-    assert.equal(a.calls.filter(x=>x==='pinch').length,occupied.length?0:2);
-    if(occupied.length){
-      a.pointer('pointerup',{kind,x:230,id:2});
-      a.pointer('pointermove',{kind,x:130,id:1});
-      assert(!a.calls.includes('orbit'));
-      a.pointer('pointerdown',{kind,x:300,id:3});
-      a.pointer('pointermove',{kind,x:310,id:3});
-      assert(!a.calls.includes('pinch'),'a third start cannot hijack the already blocked gesture');
-      a.pointer('pointerup',{kind,x:310,id:3});
-    }else a.pointer('pointerup',{kind,x:230,id:2});
-    a.pointer('pointerup',{kind,x:130,id:1});
-    a.pointer('pointerdown',{kind,x:300,id:4});a.pointer('pointerdown',{kind,x:350,id:5});
-    a.pointer('pointermove',{kind,x:360,id:5});
-    assert.equal(a.calls.filter(x=>x==='pinch').length,occupied.length?1:3);
+test('two generic touch starts can pinch even when the old blank classifier would reject them',()=>{
+  const a=fixture({tissue:false,blank:()=>false}),kind='touch';
+  a.pointer('pointerdown',{kind,x:110,id:1});
+  a.pointer('pointerdown',{kind,x:220,id:2});
+  assert(!a.calls.includes('pinch'),'contact alone is not zoom');
+  a.pointer('pointermove',{kind,x:230,id:2});
+  a.pointer('pointermove',{kind,x:101,id:1});
+  assert.equal(a.calls.filter(x=>x==='pinch').length,2);
+  assert(!a.calls.includes('orbit'));
+  a.pointer('pointerup',{kind,x:230,id:2});
+  a.pointer('pointerup',{kind,x:101,id:1});
+});
+
+test('nearly simultaneous contacts on attached material pinch on genuine opposite radial motion, never score',()=>{
+  for(const spread of [true,false]){
+    const a=fixture({blank:()=>false}),kind='touch',sign=spread?1:-1;
+    a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+    a.pointer('pointerdown',{kind,id:2,x:181,at:116});
+    assert.deepEqual(a.calls,[]);
+    a.pointer('pointermove',{kind,id:2,x:181+sign*5,at:123});
+    assert(!a.calls.includes('pinch'));
+    a.pointer('pointermove',{kind,id:1,x:120-sign*5,at:126});
+    assert(a.calls.includes('pinch'));
+    assert(!a.calls.some(c=>c[0]==='score'||c[0]==='trace'));
+    assert.deepEqual([...a.capture],[1,2]);
   }
+});
+
+test('near co-down with a stationary first grip replays actual lateral scoring including a sparse event',()=>{
+  const a=fixture(),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+  a.pointer('pointerdown',{kind,id:2,x:181,at:110});
+  assert.deepEqual(a.calls,[]);
+  a.pointer('pointermove',{kind,id:2,x:181,y:412,at:133});
+  assert.deepEqual(a.calls,[['score',181,400,true],['trace',181,412]]);
+  assert(!a.calls.includes('pinch'));
+});
+
+test('a first grip established before the second never becomes a pinch even with opposite motion',()=>{
+  const a=fixture({secondary:false}),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+  a.pointer('pointerdown',{kind,id:2,x:181,at:180});
+  a.pointer('pointermove',{kind,id:2,x:190,at:190});
+  a.pointer('pointermove',{kind,id:1,x:110,at:194});
+  assert(a.calls.some(c=>c[0]==='score'));assert(!a.calls.includes('pinch'));
 });
 
 test('loose-piece priority is unaffected by Shift or a further finger',()=>{
@@ -301,4 +323,34 @@ test('the valid mark keeps its live hold until the final participating finger re
     assert.deepEqual(a.calls.at(-1),['released',normal]);
     assert.equal(a.capture.size,0);
   }
+});
+
+test('the first large radial packet of a co-down pair waits for the other finger rather than stealing pinch',()=>{
+  const a=fixture(),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+  a.pointer('pointerdown',{kind,id:2,x:181,at:112});
+  a.pointer('pointermove',{kind,id:2,x:205,at:136});
+  assert.deepEqual(a.calls,[]);
+  a.pointer('pointermove',{kind,id:1,x:96,at:138});
+  assert(a.calls.includes('pinch'));
+  assert(!a.calls.some(c=>c[0]==='trace'||c[0]==='score'));
+});
+
+test('near-co-down mixed touches use the same opposing-motion evidence when air comes first',()=>{
+  const a=fixture({tissue:false,blank:x=>x<150}),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+  a.pointer('pointerdown',{kind,id:2,x:181,at:114});
+  a.pointer('pointermove',{kind,id:2,x:205,at:141});
+  assert(!a.calls.includes('pinch'));
+  a.pointer('pointermove',{kind,id:1,x:96,at:142});
+  assert.equal(a.calls.filter(c=>c==='pinch').length,1);
+  assert(!a.calls.some(c=>c[0]==='score'));
+});
+
+test('two genuinely blank touch starts still support the ordinary one-moving-finger pinch',()=>{
+  const a=fixture({tissue:false,blank:()=>true}),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+  a.pointer('pointerdown',{kind,id:2,x:181,at:114});
+  a.pointer('pointermove',{kind,id:2,x:205,at:141});
+  assert.equal(a.calls.filter(c=>c==='pinch').length,1);
 });

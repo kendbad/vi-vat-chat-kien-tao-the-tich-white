@@ -139,3 +139,96 @@ test('a synchronous cancel while witnessing never resurrects the trace',()=>{
   g=scorer({witness:p=>{g.cancel();return sample(p);}});
   assert.equal(g.move([2,0]),false);assert(g.cancelled);assert.deepEqual(g.line,[]);
 });
+
+test('phone score keeps a previously valid, visible original prefix across overshoot without enabling hold',()=>{
+  const own=p=>({screen:p,owner:'original'});
+  const witness=p=>p[0]<6.8?own(p):{screen:p,owner:'foreground'};
+  const trace=new SurfaceScore(own([0,0]),witness,{kind:'touch',preservePrefix:true});
+  assert(trace.move([2.8,0]));
+  assert(trace.move([6.2,0]));
+  assert(trace.canLock);
+  assert(trace.move([11,0]),'keep the gesture captured rather than abort the valid prefix');
+  assert(trace.clipped);
+  assert.equal(trace.contact,null,'no stationary detach while the pointer is outside');
+  const preview=trace.line;
+  assert(preview.every(p=>p.owner==='original'&&p.screen[0]<6.8));
+  assert(trace.move([12,6]));
+  assert.deepEqual(trace.line,preview);
+  const marked=trace.latest.screen;
+  assert(trace.move(marked),'the actual original point can become available again');
+  assert.deepEqual(trace.contact,marked);
+  assert.deepEqual(trace.line,preview,'a return from the wrong tissue never draws a connecting chord');
+  const selection=trace.lock();
+  assert.deepEqual(selection.line,preview);
+});
+
+test('an overshoot packet may add only its real continuous prefix, including the second motion',()=>{
+  const witness=p=>p[0]<7?{screen:p,owner:42}:null;
+  const trace=new SurfaceScore(witness([0,0]),witness,{kind:'touch',preservePrefix:true});
+  assert(trace.move([3,0]));
+  assert(trace.move([11,0]));
+  assert(trace.canLock,'6+ actual verified pixels, despite the raw pointer endpoint being out');
+  const score=trace.lock();
+  assert(score.end.screen[0]>=6&&score.end.screen[0]<7);
+  assert(score.line.every(p=>p.screen[0]<7));
+});
+
+test('an early incomplete departure renews only on the original tissue, with no bridge from old points',()=>{
+  const witness=p=>p[1]===0&&p[0]<4||p[1]===10?{screen:p,owner:'original'}:{screen:p,owner:'other'};
+  const trace=new SurfaceScore(witness([0,0]),witness,{kind:'touch',preservePrefix:true});
+  assert(trace.move([2,0]));
+  assert(trace.move([9,0]));
+  assert(!trace.canLock);
+  assert.deepEqual(trace.line,[]);
+  assert(trace.move([17,0]));
+  assert.deepEqual(trace.line,[]);
+  assert(trace.move([1,10]));
+  assert.deepEqual(trace.line,[],'a new same-owner start is a contact, never a line');
+  assert(trace.move([4,10]));assert(trace.move([8,10]));
+  const score=trace.lock();
+  assert(score.line.length>2&&score.line.every(p=>p.screen[1]===10));
+});
+
+test('a subpixel foreign occluder invalidates only the tail even when the two packet endpoints see original',()=>{
+  // The 0.63px interval and 1.78px packet reproduce the measured live Vân miss.
+  const witness=p=>({screen:p,owner:p[0]>=6.71175&&p[0]<=7.345875?'closer fin':'original'});
+  const trace=new SurfaceScore(witness([0,0]),witness,{kind:'touch',preservePrefix:true});
+  for(const x of [1.55,3.1,4.65,6.2,7.98])assert(trace.move([x,0]));
+  assert(trace.canLock);
+  assert.equal(trace.contact,null);
+  const score=trace.lock();
+  assert(score.end.screen[0]<6.71175);
+  assert(score.line.every(p=>p.owner==='original'));
+});
+
+test('a confirmed blank second-finger start counts only the real surface in a single blank-to-blank packet',()=>{
+  const witness=p=>p[0]<4||p[0]>13?{screen:p,air:true}:{screen:p,owner:'branch'};
+  const trace=new SurfaceScore(witness([0,0]),witness,{kind:'touch',preservePrefix:true,airStart:true});
+  assert.deepEqual(trace.line,[]);
+  assert(trace.move([21,0]));
+  assert(trace.canLock&&trace.clipped);
+  assert.equal(trace.contact,null,'transparent air cannot hold-to-detach');
+  const marked=trace.lock();
+  assert(marked.line.every(p=>p.owner==='branch'&&p.screen[0]>=4&&p.screen[0]<=13));
+  assert(marked.end.screen[0]-marked.line[0].screen[0]>=6);
+});
+
+test('blank seeking never draws in air or switches to a different exposed owner after an incomplete first contact',()=>{
+  const witness=p=>p[0]<3?{screen:p,air:true}:p[0]<4?{screen:p,owner:'first'}:{screen:p,owner:'second'};
+  const trace=new SurfaceScore(witness([0,0]),witness,{kind:'touch',preservePrefix:true,airStart:true});
+  assert(trace.move([2,0]));assert.deepEqual(trace.line,[]);
+  assert(trace.move([11,0]));assert.deepEqual(trace.line,[]);
+  assert(!trace.canLock);
+  assert(trace.move([15,0]));assert(!trace.canLock);
+  assert.equal(trace.lock(),null);
+});
+
+test('a thin foreign interval found by projected triangle boundaries clips even if fixed probes would straddle it',()=>{
+  const witness=p=>({screen:p,owner:p[0]>6.071&&p[0]<6.112?'other':'target'});
+  const cuts=(a,b)=>a[0]<6.09&&b[0]>6.09?[(6.09-a[0])/(b[0]-a[0])]:[.5];
+  const trace=new SurfaceScore(witness([0,0]),witness,{kind:'touch',preservePrefix:true,segmentCuts:cuts});
+  for(const x of [2,4,6,8])assert(trace.move([x,0]));
+  assert(trace.clipped);
+  assert.equal(trace.contact,null);
+  assert.equal(trace.lock().end.screen[0],6);
+});

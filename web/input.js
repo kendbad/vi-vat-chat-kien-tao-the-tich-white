@@ -1,10 +1,10 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
 // A held specimen and the transient cutting tip can be different pointers.
-const scoreReleaseSlop=2;
-export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true,canPinchAt=()=>false}){
+const scoreReleaseSlop=2, coDownMs=48;
+export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true,isBlankAt=()=>false}){
   const pointers=new Map(),keys=new Set(),parked=new Set(),releases=[];
   const pads={move:[0,0],look:[0,0]};
-  let gesture=null,pinchBlocked=false,grab=null,parkedFinish=null,lastTap=0,lastX=0,lastY=0;
+  let gesture=null,freeTrial=null,pairConsumed=false,grab=null,parkedFinish=null,lastTap=0,lastX=0,lastY=0;
   function tapAt(x,y,t,callback=onTap){
     const twice=lastTap&&t-lastTap<320&&Math.hypot(x-lastX,y-lastY)<28;
     lastTap=twice?0:t;lastX=x;lastY=y;
@@ -42,7 +42,9 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     cancelGrab();
     const anchors=[...parked];parked.clear();releaseParkedScore(false);
     for(const id of anchors)releaseCapture(id);
-    pointers.clear();keys.clear();gesture=null;pinchBlocked=false;
+    const free=[...pointers.keys()];pointers.clear();
+    for(const id of free)releaseCapture(id);
+    keys.clear();gesture=null;freeTrial=null;pairConsumed=false;
     for(const release of releases)release();
     for(const p of Object.keys(pads))pads[p]=[0,0];
     for(const el of document.querySelectorAll('.stick i'))el.style.transform='';
@@ -52,6 +54,65 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     const [a,b]=[...pointers.values()];
     return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};
   };
+  function movePair(n,prior,next){
+    const unit=canvas.clientHeight||1;
+    n.pan((next.x-prior.x)/unit,(next.y-prior.y)/unit);
+    n.zoom(Math.max(prior.d,3)/Math.max(next.d,3));
+  }
+  function touchMotion(a,b,ax,ay,bx,by){
+    const dx=a.x-ax,dy=a.y-ay,ex=b.x-bx,ey=b.y-by;
+    const vx=bx-ax,vy=by-ay,d=Math.max(.0001,Math.hypot(vx,vy));
+    const ux=vx/d,uy=vy/d,radialA=dx*ux+dy*uy,radialB=ex*ux+ey*uy;
+    const opposed=radialA*radialB<0&&Math.min(Math.abs(radialA),Math.abs(radialB))>=2.25;
+    return {d,drift:Math.hypot(dx,dy),stroke:Math.hypot(ex,ey),crossB:Math.abs(ex*uy-ey*ux),
+      pinch:d>=8&&opposed&&Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-d)>=6};
+  }
+  function traceSamples(current,samples){
+    for(const p of samples){
+      if(current.handles.scoreMove?.(p.clientX,p.clientY)===false){
+        endScore(current,false);
+        if(current.second)current.handles.scoreMiss?.('path');
+        return;
+      }
+    }
+  }
+  function startSecondScore(current,second,samples=[]){
+    if(!current.enhanced)return;
+    if(current.handles.startScore?.(second.sx,second.sy,true)===true){
+      current.score=second.id;current.paired=true;traceSamples(current,samples);
+    }else current.handles.scoreMiss?.('target');
+  }
+  function choosePair(current,e,primary){
+    const second=current.second,trial=second.trial;
+    if(!primary){
+      for(const p of [...e.getCoalescedEvents?.()??[],e]){
+        const last=trial.samples.at(-1)??{clientX:second.sx,clientY:second.sy};
+        if(last.clientX===p.clientX&&last.clientY===p.clientY)continue;
+        if(trial.samples.length>=32){trial.overflow=true;break;}
+        trial.samples.push({clientX:p.clientX,clientY:p.clientY});
+      }
+      if(Math.hypot(second.x-trial.bx,second.y-trial.by)>=1){
+        trial.bMoves++;trial.bx=second.x;trial.by=second.y;
+      }
+    }
+    const {d,drift,stroke,crossB,pinch}=touchMotion(current,second,trial.ax,trial.ay,second.sx,second.sy);
+    if(pinch){
+      // Transfer the two captured contacts; never send a score sample on
+      // a pinch. Restore the original tentative tissue touch first.
+      grab=null;second.trial=null;
+      current.handles.finish(false,current.x,current.y,'cancel',false);
+      pointers.set(current.id,{x:current.x,y:current.y,t:current.at,d:99,pan:false,touch:true});
+      pointers.set(second.id,{x:second.x,y:second.y,t:second.at,d:99,pan:false,touch:true});
+      pairConsumed=true;
+      const n=navigation();gesture=pair();
+      if(n)movePair(n,{x:(trial.ax+second.sx)/2,y:(trial.ay+second.sy)/2,d},gesture);
+      onInteraction();return;
+    }
+    if(current.enhanced&&stroke>=3&&drift<3.5&&(crossB>=2.4||trial.bMoves>=2)){
+      second.trial=null;
+      if(!trial.overflow)startSecondScore(current,second,trial.samples);
+    }
+  }
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   canvas.addEventListener('pointerdown',e=>{
     if(!navigation())return;
@@ -62,31 +123,27 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       if(e.pointerType==='touch')e.preventDefault();
       if(current.loose||current.handles.carrying?.())return;
       current.touchedPair=true;
-      if(!current.enhanced)return;
       if(e.pointerType!=='touch'||current.kind!=='touch'||current.second||current.handles.scoreTaken?.()){
-        // Additional input cannot become camera input or complete a cut.
-        if(current.score!==null||current.handles.scoreTaken?.())cancelGrab();
+        if(current.enhanced&&(current.score!==null||current.handles.scoreTaken?.()))cancelGrab();
         return;
       }
-      // The accepted first tissue owns the gesture immediately and
-      // throughout flexing. Even an invalid second ray cannot open pinch.
-      const second={id:e.pointerId,x:e.clientX,y:e.clientY};
-      const regrip=current.handles.regripScore?.(second.x,second.y);
+      const second={id:e.pointerId,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,at:e.timeStamp};
+      const regrip=current.enhanced&&current.handles.regripScore?.(second.x,second.y);
       if(regrip==='ready'){
-        // The first finger still touches the specimen, but only the
-        // finger on the scored part can now pull, carry and drop it.
+        // Only the finger on the scored part can pull, carry and drop it.
         parked.add(current.id);
-        Object.assign(current,second,{sx:second.x,sy:second.y,started:false,paired:true});
+        Object.assign(current,second,{started:false,paired:true});
         canvas.setPointerCapture(second.id);return;
       }
+      const offset=e.timeStamp-current.at;
+      // A first pointer already in use is always a grab, never a pinch.
+      // Only truly near-co-down contacts wait for movement evidence.
+      const undecided=!regrip&&!current.started&&offset>=0&&offset<=coDownMs;
+      if(!current.enhanced&&!undecided)return;
       current.second=second;
-      if(regrip==='miss'){
-        current.handles.scoreMiss?.('grip');
-        canvas.setPointerCapture(second.id);return;
-      }
-      if(current.handles.startScore?.(second.x,second.y,true)===true){
-        current.score=second.id;current.paired=true;
-      }else current.handles.scoreMiss?.('target');
+      if(regrip==='miss')current.handles.scoreMiss?.('grip');
+      else if(undecided)second.trial={ax:current.x,ay:current.y,bx:second.x,by:second.y,bMoves:0,samples:[]};
+      else startSecondScore(current,second);
       canvas.setPointerCapture(second.id);return;
     }
     const enhanced=canScore();
@@ -103,12 +160,16 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       }
     }
     canvas.setPointerCapture(e.pointerId);
-    const blank=e.pointerType==='touch'&&canPinchAt(e.clientX,e.clientY)===true;
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:e.timeStamp,d:0,pan:e.button===2||e.shiftKey,blank});
+    const touch=e.pointerType==='touch',blank=touch&&isBlankAt(e.clientX,e.clientY)===true;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:e.timeStamp,d:0,pan:e.button===2||e.shiftKey,touch,blank});
     if(pointers.size===2){
-      // Both start rays, not the later positions, decide this gesture.
-      pinchBlocked=pinchBlocked||[...pointers.values()].some(p=>!p.blank);
-      gesture=pinchBlocked?null:pair();
+      pairConsumed=true;
+      const [a,b]=pointers.values(),offset=b.t-a.t;
+      const mixed=a.touch&&b.touch&&(a.blank!==b.blank)&&offset>=0&&offset<=coDownMs;
+      // If air landed first, the pair might still touch a leaf. Apply
+      // matching intent evidence, not a no-zoom zone, in either order.
+      freeTrial=mixed?{ax:a.x,ay:a.y,bx:b.x,by:b.y}:null;
+      gesture=a.touch&&b.touch&&!freeTrial?pair():null;
       for(const p of pointers.values())p.d=99;
       if(e.pointerType==='touch')e.preventDefault();
     }
@@ -120,6 +181,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       if(!primary&&e.pointerId!==second?.id)return;
       const part=primary?current:second;
       part.x=e.clientX;part.y=e.clientY;
+      if(second?.trial){choosePair(current,e,primary);return;}
       if(primary){
         if(!current.started)current.started=Math.hypot(current.x-current.sx,current.y-current.sy)>3;
         // On some platforms the first pointermove without Shift arrives
@@ -129,14 +191,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
         }
       }
       if(current.score===e.pointerId){
-        const samples=e.getCoalescedEvents?.()??[];
-        for(const p of [...samples,e]){
-          if(current.handles.scoreMove?.(p.clientX,p.clientY)===false){
-            endScore(current,false);
-            if(second)current.handles.scoreMiss?.('path');
-            break;
-          }
-        }
+        traceSamples(current,[...e.getCoalescedEvents?.()??[],e]);
       }else if(primary&&(current.started||current.paired)){
         current.handles.move(current.x,current.y);
       }
@@ -146,11 +201,15 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     const dx=e.clientX-p.x,dy=e.clientY-p.y,unit=canvas.clientHeight||1;
     p.d+=Math.hypot(dx,dy);p.x=e.clientX;p.y=e.clientY;
     if(pointers.size===2){
+      if(freeTrial){
+        const [a,b]=pointers.values(),{ax,ay,bx,by}=freeTrial;
+        const {d,pinch}=touchMotion(a,b,ax,ay,bx,by);
+        if(!pinch)return;
+        freeTrial=null;gesture={x:(ax+bx)/2,y:(ay+by)/2,d};
+      }
       if(!gesture)return;
-      const next=pair();
-      n.pan((next.x-gesture.x)/unit,(next.y-gesture.y)/unit);
-      n.zoom(Math.max(gesture.d,3)/Math.max(next.d,3));gesture=next;
-    }else if(!pinchBlocked&&p.d>3){
+      const next=pair();movePair(n,gesture,next);gesture=next;
+    }else if(!pairConsumed&&p.d>3){
       if(p.pan)n.pan(dx/unit,dy/unit);
       else n.rotate(dx/unit,dy/unit);
     }
@@ -166,8 +225,18 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     if(grab){
       const current=grab;
       if(e.pointerId===current.second?.id){
-        const second=current.second;current.second=null;
-        endScore(current,scoreRelease(e,second),[e.clientX,e.clientY]);
+        const second=current.second,normal=scoreRelease(e,second);
+        if(second.trial&&normal&&!second.trial.overflow&&
+          Math.hypot(current.x-second.trial.ax,current.y-second.trial.ay)<3.5&&
+          Math.hypot(second.x-second.sx,second.y-second.sy)>=3){
+          // A lone radial packet cannot distinguish the gestures while
+          // both are down. At genuine lift, with A never moving, it may
+          // finish a fully witnessed score, but never zoom or time-cut.
+          const samples=second.trial.samples;second.trial=null;
+          startSecondScore(current,second,samples);
+        }
+        current.second=null;
+        endScore(current,normal,[e.clientX,e.clientY]);
         releaseCapture(e.pointerId);return;
       }
       if(e.pointerId!==current.id)return;
@@ -181,8 +250,8 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       finishGrab(reason==='drag',e.clientX,e.clientY,reason,e.timeStamp);return;
     }
     const p=pointers.get(e.pointerId);if(!p)return;
-    pointers.delete(e.pointerId);gesture=null;releaseCapture(e.pointerId);
-    if(!pointers.size)pinchBlocked=false;
+    pointers.delete(e.pointerId);gesture=null;freeTrial=null;releaseCapture(e.pointerId);
+    if(!pointers.size)pairConsumed=false;
     if(!p.pan&&e.type==='pointerup'&&p.d<7&&e.timeStamp-p.t<470)
       tapAt(p.x,p.y,e.timeStamp);
   };

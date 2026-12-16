@@ -13,10 +13,10 @@
 </head>
 <body>
 <main id="lab" aria-label="Phòng tạo hình thể tích">
-  <canvas id="scene" aria-label="Hình thái 3D. Kéo nền trống để xoay. Chụm hai ngón trên nền trống, dùng nút cộng trừ hoặc lăn chuột để thu phóng." tabindex="0"></canvas>
+  <canvas id="scene" aria-label="Hình thái 3D. Kéo nền trống để xoay. Đặt hai ngón cùng lúc rồi chụm hoặc tách, dùng nút cộng trừ hoặc lăn chuột để thu phóng." tabindex="0"></canvas>
   <div id="shade" aria-hidden="true"></div>
   <div id="cutScore" hidden aria-hidden="true">
-    <svg focusable="false"><polyline></polyline><circle class="score-tip" r="2.5"></circle><circle class="score-life" pathLength="1" r="6"></circle></svg>
+    <svg focusable="false"><defs><clipPath id="scoreMaterial" clipPathUnits="userSpaceOnUse"><path id="scoreMaterialMask" clip-rule="nonzero"></path></clipPath></defs><polyline clip-path="url(#scoreMaterial)"></polyline></svg>
   </div>
   <header>
     <div class="brand">
@@ -133,10 +133,10 @@
     </section>
     <section>
       <h3>Thao tác</h3>
-      <p>Chạm mẫu để đo mật độ, chạm hai lần để tiến sát. Kéo để xoay. Đặt cả hai ngón trên nền trống để chụm hoặc dịch góc nhìn. Nếu mẫu phủ kín màn hình, dùng nút cộng trừ.</p>
+      <p>Chạm mẫu để đo mật độ, chạm hai lần để tiến sát. Kéo để xoay. Đặt hai ngón cùng lúc rồi chụm hoặc tách để thu phóng, kể cả trên lá. Nút cộng trừ cũng đổi khoảng cách.</p>
       <p>Phi hành: cần trái di chuyển, cần phải hướng nhìn. Đẩy nhẹ để đi chậm, giữ sâu để lấy đà. Nhả cần để hãm.</p>
       <p>Máy tính: W A S D di chuyển, Q E hạ và nâng khi bay, phím mũi tên đổi hướng nhìn. F chuyển cách bay, H ẩn giao diện, R về mẫu.</p>
-      <p>Giữ trực tiếp để cảm nhận mô còn liền cây. Với Thiên Dung, Trúc Liên và Vân San Hô, dùng chuột: giữ Shift rồi kéo nút trái để rạch. Dùng cảm ứng: chạm một chỗ trên cây để giữ, rồi dùng ngón kia rạch phần muốn tách. Khi nét đã hiện, nhả Shift hoặc nhấc ngón rạch để chốt nét. Dùng ngón vừa rạch nắm lại đúng phần cần lấy rồi kéo ra, không cần nhấc ngón giữ cây. Khi thả hết tay, còn 3 giây để nắm lại. Trên cảm ứng, sau khi rạch đủ nét, cũng có thể giữ yên ngón rạch một lát để tách và thả rơi thay vì nắm mảnh. Mảnh được thả khi nhả tay. Mô sống ở Bích Tuyền vẫn phản ứng khi chạm, nhưng không rạch được. Kéo vùng trống để xoay.</p>
+      <p>Giữ trực tiếp để cảm nhận mô còn liền cây. Với Thiên Dung, Trúc Liên và Vân San Hô, dùng chuột: giữ Shift rồi kéo nút trái để rạch. Dùng cảm ứng: giữ cây bằng một ngón trước, rồi dùng ngón kia rạch. Có thể lướt từ khoảng trống qua cành; chỉ phần nét nằm trên mô đầu tiên được tính. Khi nét đã hiện, nhả Shift hoặc nhấc ngón rạch để chốt nét. Dùng ngón vừa rạch nắm lại đúng phần cần lấy rồi kéo ra, không cần nhấc ngón giữ cây. Khi thả hết tay, còn 3 giây để nắm lại. Trên cảm ứng, sau khi rạch đủ nét, cũng có thể giữ yên ngón rạch một lát để tách và thả rơi thay vì nắm mảnh. Mảnh được thả khi nhả tay. Mô sống ở Bích Tuyền vẫn phản ứng khi chạm, nhưng không rạch được. Kéo vùng trống để xoay.</p>
       <p>Đá, khoáng và nền đá Bích Tuyền giữ nút Đục mẫu. Tác động được ghi vào lúc đang xem; nếu có lịch sau đó, can thiệp mới thay đoạn tương lai. Hoàn tác phục hồi lịch trước đó.</p>
       <p>Đơn sắc giữ nguyên mô hình, bỏ màu, vân và lớp vật liệu chi tiết. Không chế độ nào dùng hậu kỳ làm mờ viền hay dựng thêm chi tiết.</p>
     </section>

@@ -8,6 +8,8 @@ import {SurfaceScore} from './cut-score.js';
 import {ScoreDwell,scoreHoldSlop} from './score-dwell.js';
 import {surfacePin,projectPin,scorePull} from './score-surface.js';
 import {prepareScoreRays} from './score-rays.js';
+import {scoreEdgeConnected,proveAdjacentScorePath} from './score-continuity.js';
+import {scoreFaceMask} from './score-face-mask.js';
 import {captureScoreGrip,matchScoreGrip} from './score-grip.js';
 import {tissueTarget,sameTissueTarget} from './tissue-target.js';
 import {hitEdit,editGuard,forkTimeline,agePhase,validPhase,firstPhase} from './edits.js';
@@ -255,7 +257,7 @@ function refreshInteractionHint(){
     const text=holdingTissue?'Giữ mô để quan sát':
       canGrabFragment()?'Giữ và kéo mảnh đã rơi để dời.':
       ['beauty','clay'].includes(mode)?'Chạm mô để giữ · Kéo nền trống để xoay':
-      coarse?'Kéo để xoay · Chụm trên nền trống để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
+      coarse?'Kéo để xoay · Đặt hai ngón cùng lúc rồi chụm để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
     if(hint.textContent!==text)hint.textContent=text;
     return;
   }
@@ -271,7 +273,7 @@ function refreshInteractionHint(){
     canGrabFragment()?'Chạm và kéo mảnh đã rơi để dời.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
       coarse?'Giữ cây · Rạch phần muốn tách bằng ngón kia':'Shift + kéo để rạch · Kéo nền trống để xoay':
-    coarse?'Kéo để xoay · Chụm trên nền trống để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
+    coarse?'Kéo để xoay · Đặt hai ngón cùng lúc rồi chụm để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
   if(hint.textContent!==text)hint.textContent=text;
 }
 function cancelPlacement(){
@@ -330,27 +332,31 @@ function grabFragment(x,y){
     }
   };
 }
-function renderedHit(hit){
+const cameraHitPoint=new Vector3();
+function renderedHit(hit,clip=false){
   const m=Array.isArray(hit.object.material)?hit.object.material[hit.face?.materialIndex]:hit.object.material;
-  return !!m?.visible&&!(m.transparent&&m.opacity===0);
+  if(!m?.visible||(m.transparent&&m.opacity===0))return false;
+  if(!clip)return true;
+  const z=-cameraHitPoint.copy(hit.point).applyMatrix4(s.camera.matrixWorldInverse).z;
+  return z>=s.camera.near&&z<=s.camera.far;
 }
-function viewMeshHit(root,materialVisibility=false){
+function viewMeshHit(root,materialVisibility=false,clip=false){
   if(!root?.visible)return null;
   return ray.intersectObject(root,true).find(q=>{
     for(let at=q.object;at;at=at.parent)if(!at.visible)return false;
-    return !materialVisibility||renderedHit(q);
+    return !materialVisibility||renderedHit(q,clip);
   })??null;
 }
-function organicHit(x,y,cached){
+function organicHit(x,y,cached,allowAir=false){
   if(!sceneRay(x,y))return null;
   const strict=living(book.id);
   const witnesses=strict?cached?.hits(ray,[x,y],cv.getBoundingClientRect()):null;
   // Nearest invisible material is not an occlusion; ask the complete
   // stock traversal if a filtered root returns one.
-  const fast=witnesses?.every(h=>!h||renderedHit(h));
-  const tissue=fast?witnesses[0]:viewMeshHit(s.model,strict);
-  if(!tissue)return null;
-  const loose=fast?witnesses[1]:viewMeshHit(s.fragments.layer,strict);
+  const fast=witnesses?.every(h=>!h||renderedHit(h,strict));
+  const tissue=fast?witnesses[0]:viewMeshHit(s.model,strict,strict);
+  const loose=fast?witnesses[1]:viewMeshHit(s.fragments.layer,strict,strict);
+  if(!tissue)return allowAir&&!loose?false:null;
   return loose&&loose.distance<=tissue.distance?null:tissue;
 }
 function touchHandle(hit){
@@ -394,15 +400,15 @@ function drawScore(line,locked=false,counting=false,waiting=false,ticket=null){
   scoreOverlayTicket=ticket;
   const overlay=$('cutScore'),bounds=cv.getBoundingClientRect();
   const points=line?.length>1?line.map(pin=>projectPin(pin,s.camera,bounds)):null;
-  overlay.hidden=!points||points.some(p=>p===null);
+  const mask=points&&scoreFaceMask(line,s.camera,bounds);
+  overlay.hidden=!mask||points.some(p=>p===null);
   overlay.classList.toggle('armed',!overlay.hidden&&locked);
   overlay.classList.toggle('counting',!overlay.hidden&&counting);
   overlay.classList.toggle('waiting',!overlay.hidden&&waiting);
   if(counting)overlay.style.setProperty('--score-window',scoreWindow+'ms');
   if(overlay.hidden)return;
+  $('scoreMaterialMask').setAttribute('d',mask);
   overlay.querySelector('polyline').setAttribute('points',points.map(p=>p.join(',')).join(' '));
-  const [x,y]=points.at(-1);
-  for(const tip of overlay.querySelectorAll('circle')){tip.setAttribute('cx',x);tip.setAttribute('cy',y);}
 }
 function clearScoreTicket(ticket){
   if(ticket&&scoreOverlayTicket===ticket)drawScore();
@@ -437,13 +443,15 @@ function onCanvas([x,y]){
   const top=document.elementFromPoint?.(x,y);
   return !top||top===cv;
 }
-function canPinchAt(x,y){
+function isBlankTouch(x,y){
   return !!s&&!document.hidden&&!panel.open&&!n.flight&&drawnScope===phaseScope()&&
     drawnPhase===evaluatedPhase&&onCanvas([x,y])&&sceneRay(x,y)&&pinchIsBlank(ray,s);
 }
-function contactPin(id,screen,response,owner,previous,cached){
+function contactPin(id,screen,response,owner,previous,cached,allowAir=false){
   if(!onCanvas(screen))return null;
-  const hit=organicHit(...screen,cached),target=tissueTarget(id,hit,response,s.radius);
+  const hit=organicHit(...screen,cached,allowAir);
+  if(hit===false)return {screen,air:true};
+  const target=tissueTarget(id,hit,response,s.radius);
   if(!target||owner&&owner!==ownerOf(target))return null;
   const pin=surfacePin(hit,screen,ownerOf(target));
   if(!pin)return null;
@@ -453,22 +461,42 @@ function contactPin(id,screen,response,owner,previous,cached){
     const pixel=2*s.camera.position.distanceTo(hit.point)*Math.tan(s.camera.fov*Math.PI/360)/
       cv.getBoundingClientRect().height;
     const step=Math.hypot(...screen.map((v,i)=>v-previous.screen[i]));
-    if(hit.object!==previous.object||Math.hypot(...pin.point.map((v,i)=>v-previous.point[i]))>
-       Math.max(1e-6,pixel*5*Math.max(step,1)))return null;
+    if(hit.object!==previous.object)return null;
+    if(Math.hypot(...pin.point.map((v,i)=>v-previous.point[i]))>Math.max(1e-6,pixel*5*Math.max(step,1))){
+      const rect=cv.getBoundingClientRect();
+      if(!scoreEdgeConnected(previous,pin,s.camera,rect)&&
+         !proveAdjacentScorePath(previous,pin,s.camera,rect,xy=>contactPin(id,xy,response,owner,null,cached)))
+        return null;
+    }
   }
   return {...pin,target,hit};
 }
 function scoreSampler(id,response){
   const radius=20;
-  let cached,center;
-  return (screen,owner,previous)=>{
-    if(!center||Math.max(...screen.map((x,i)=>Math.abs(x-center[i])))>radius){
-      if(!onCanvas(screen))return null;
-      center=screen;
-      cached=prepareScoreRays(s.camera,cv.getBoundingClientRect(),center,[s.model,s.fragments.layer],radius);
-    }
-    return contactPin(id,screen,response,owner,previous,cached);
+  let cached,center,band=radius;
+  const inBand=p=>!!center&&Math.max(...p.map((x,i)=>Math.abs(x-center[i])))<=band;
+  const setBand=(p,width=radius)=>{
+    center=p;band=width;
+    cached=prepareScoreRays(s.camera,cv.getBoundingClientRect(),center,[s.model,s.fragments.layer],band);
   };
+  function sample(screen,owner,previous){
+    if(!onCanvas(screen))return null;
+    if(!inBand(screen))setBand(screen);
+    return contactPin(id,screen,response,owner,previous,cached,!owner&&!previous);
+  }
+  sample.cuts=function certify(from,to,depth=0){
+    const middle=from.map((x,i)=>(x+to[i])*.5),rect=cv.getBoundingClientRect();
+    if(!inBand(from)||!inBand(to))setBand(middle);
+    let cuts=cached?.scoreSegmentCuts(from,to,rect);
+    if(cuts)return cuts;
+    if(depth===0&&band>8){setBand(middle,8);cuts=cached?.scoreSegmentCuts(from,to,rect);}
+    if(cuts||depth>=2)return cuts;
+    const left=certify(from,middle,depth+1);
+    if(!left)return;
+    const right=certify(middle,to,depth+1);
+    if(right)return [...left.map(t=>t/2),.5,...right.map(t=>.5+t/2)];
+  };
+  return sample;
 }
 function carryScorePiece(scene,match){
   const stage=scene.fragments,record=stage.held;
@@ -520,6 +548,7 @@ function touchTissue(x,y,kind){
   let latest=[x,y],trace,cutResponse,attempt,ticket,carry,heldMark,dual=false,handedOff=false,live=true;
   const valid=()=>live&&!document.hidden&&phaseScope()===scope&&mode===viewMode&&
     book.canPrune&&realmClock.rate>=0&&!panel.open&&!n.flight&&!s.fragments.active.length;
+  const tracking=()=>s===source&&currentTime()===displayed&&valid();
   function preparePull(mark,origin=latest,grip=initialGrip){
     const direct=mark.session===session&&!mark.dual;
     const depthSupport=mark.end.target.part==='Lõi gỗ · vỏ già'||
@@ -599,10 +628,10 @@ function touchTissue(x,y,kind){
     clearScoreTicket(ticket);paintTime();
   }
   function watchScoreHold(){
-    if(!dual||kind!=='touch'||!trace?.canLock||!valid()){dwell.cancel();return;}
+    if(!dual||kind!=='touch'||!trace?.canLock||!trace.contact||!tracking()){dwell.cancel();return;}
     const anchor=[...latest];
-    dwell.update(trace,trace.latest.screen,({token,point})=>{
-      if(trace!==token||s!==source||!valid()||!near(latest,anchor)||!near(trace.latest.screen,point)){
+    dwell.update(trace,trace.contact,({token,point})=>{
+      if(trace!==token||!tracking()||!trace.contact||!near(latest,anchor)||!near(trace.contact,point)){
         if(trace===token){drawScore(trace.line);refreshInteractionHint();}
         return;
       }
@@ -624,50 +653,55 @@ function touchTissue(x,y,kind){
       latest=screen;handedOff=true;return 'ready';
     },
     startScore(a,b,isDual){
-      if(!valid()||ticket||trace||carry||handedOff||!initialGrip.target)return false;
+      if(!tracking()||ticket||trace||carry||handedOff||!initialGrip.target)return false;
       if(isDual){previewMove=null;clearArmed();attempt=null;}
       // The second finger may score a real supporting neck, which does
       // not necessarily share the gripped organ's bud. Its whole trail
       // still belongs to one true first-visible source.
       const candidateResponse=isDual?{reach:0}:response,screen=[a,b];
       let sample=scoreSampler(id,candidateResponse),first=sample(screen);
-      if(!first)return false;
+      if(!first||first.air&&!isDual)return false;
       if(isDual&&response.move(world.set(0,0,0))){
         // Return from temporary bending before pinning the score. If the
         // same screen point no longer hits the same tissue, do not retarget.
         renderer.shadowMap.needsUpdate=true;requestDraw(0);
         sample=scoreSampler(id,candidateResponse);
         const restored=sample(screen,first.owner);
-        if(!sameTissueTarget(first.target,restored?.target))return false;
+        if(first.air?!restored?.air:!sameTissueTarget(first.target,restored?.target))return false;
         first=restored;
       }
       clearArmed();attempt=null;dual=isDual;cutResponse=candidateResponse;
-      trace=new SurfaceScore(first,(p,previous)=>sample(p,first.owner,previous),{kind});
+      trace=new SurfaceScore(first,(p,previous)=>sample(p,previous?.owner??first.owner,previous),{
+        kind,preservePrefix:true,airStart:first.air===true,
+        segmentCuts:sample.cuts
+      });
       return true;
     },
     scoreMiss(reason){
-      toast(reason==='path'?'Đừng kéo nét rạch sang phần khác.':
+      toast(reason==='path'?'Nét rạch bị gián đoạn. Thử lại trên đúng phần mô.':
         reason==='grip'?'Nắm đúng phần vừa rạch để kéo ra.':'Đã giữ cây. Đặt ngón thứ hai lên phần muốn rạch.');
     },
     scoreMove(a,b){
       if(ticket?.detachOnly)return !!ticket.done||pendingScore===ticket&&near([a,b],ticket.tip);
-      if(!trace||!valid())return false;
+      if(!trace||!tracking())return false;
       const ok=trace.move([a,b]);watchScoreHold();drawScore(trace.line,false,false,dwell.pending);
       refreshInteractionHint();return ok;
     },
     endScore(normal,endpoint,pullOrigin){
       dwell.cancel();cancelDetachOnly();
       if(!trace)return;
-      const eligible=normal&&valid()&&trace.canLock;
+      const eligible=normal&&tracking()&&trace.canLock;
       // A final small pointer-up sample may invalidate a trace, never
       // create the missing motion that would make it eligible.
       const selection=eligible&&(!endpoint||trace.move(endpoint))?trace.lock():null;
+      const onScoredTissue=!!trace.contact;
       if(!selection){trace.cancel();drawScore();}
       trace=null;
       if(!selection){paintTime();return;}
       const mark={...selection,source,scope,session,dual,response:cutResponse};
       if(!dual)latest=pullOrigin??mark.end.screen;
-      heldMark=mark;setArmed(mark);preparePull(mark,latest);
+      heldMark=mark;setArmed(mark);
+      if(dual||onScoredTissue)preparePull(mark,latest);
     },
     move(a,b){
       const before=latest;latest=[a,b];
@@ -1165,7 +1199,7 @@ function install(){
   });
   adapter=attachInput(cv,{
     navigation:()=>n,onTap:tap,onShortcut:shortcut,onGrab:grabFragment,onTissue:touchTissue,
-    canScore:()=>living(book.id),canPinchAt,
+    canScore:()=>living(book.id),isBlankAt:isBlankTouch,
     onInteraction:()=>{
       if(armedScore||pendingScore)cancelPlacement();
       dismissProbe();if(n){n.auto=false;pressed($('turn'),false);}
