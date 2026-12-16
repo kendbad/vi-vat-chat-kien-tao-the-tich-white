@@ -1,10 +1,10 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
 // A held specimen and the transient cutting tip can be different pointers.
-const gripDelay=140,gripSlop=7,scoreReleaseSlop=2;
-export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true}){
+const gripSlop=7,scoreReleaseSlop=2;
+export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true,canPinchAt=()=>false}){
   const pointers=new Map(),keys=new Set(),releases=[];
   const pads={move:[0,0],look:[0,0]};
-  let gesture=null,grab=null,lastTap=0,lastX=0,lastY=0;
+  let gesture=null,pinchBlocked=false,grab=null,lastTap=0,lastX=0,lastY=0;
   function tapAt(x,y,t,callback=onTap){
     const twice=lastTap&&t-lastTap<320&&Math.hypot(x-lastX,y-lastY)<28;
     lastTap=twice?0:t;lastX=x;lastY=y;
@@ -16,7 +16,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     releaseCapture(current.id);
     if(current.second)releaseCapture(current.second.id);
     current.handles.finish(commit,x,y,reason);
-    if(reason==='tap'&&!current.loose&&current.handles.tap&&stamp-current.at<470)
+    if(reason==='tap'&&!current.loose&&!current.touchedPair&&current.handles.tap&&stamp-current.at<470)
       tapAt(x,y,stamp,current.handles.tap);
     else lastTap=0;
   };
@@ -34,7 +34,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   }
   const clear=()=>{
     cancelGrab();
-    pointers.clear();keys.clear();gesture=null;
+    pointers.clear();keys.clear();gesture=null;pinchBlocked=false;
     for(const release of releases)release();
     for(const p of Object.keys(pads))pads[p]=[0,0];
     for(const el of document.querySelectorAll('.stick i'))el.style.transform='';
@@ -45,40 +45,29 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};
   };
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
-  function transferToPinch(current,second){
-    grab=null;
-    current.handles.finish(false,current.x,current.y,'cancel');
-    for(const pointer of [current,second]){
-      pointers.set(pointer.id,{x:pointer.x,y:pointer.y,t:pointer.at,d:99,pan:false});
-      if(!canvas.hasPointerCapture?.(pointer.id))canvas.setPointerCapture(pointer.id);
-    }
-    gesture=pair();onInteraction();
-  }
   canvas.addEventListener('pointerdown',e=>{
-    if(!navigation()||pointers.size>=2)return;
+    if(!navigation())return;
+    if(pointers.size>=2){if(e.pointerType==='touch')e.preventDefault();return;}
     if(grab){
       const current=grab;
-      if(!current.enhanced){
-        if(current.loose||current.started||e.pointerType!=='touch'||current.id===e.pointerId)return;
-        transferToPinch(current,{id:e.pointerId,x:e.clientX,y:e.clientY,at:e.timeStamp});
+      if(current.id===e.pointerId||current.second?.id===e.pointerId)return;
+      if(e.pointerType==='touch')e.preventDefault();
+      if(current.loose||current.handles.carrying?.())return;
+      current.touchedPair=true;
+      if(!current.enhanced)return;
+      if(e.pointerType!=='touch'||current.kind!=='touch'||current.second||current.handles.scoreTaken?.()){
+        // Additional input cannot become camera input or complete a cut.
+        if(current.score!==null||current.handles.scoreTaken?.())cancelGrab();
         return;
       }
-      if(current.id===e.pointerId||current.second?.id===e.pointerId||
-         current.loose||current.handles.carrying?.())return;
-      if(e.pointerType!=='touch'||current.kind!=='touch'||current.paired){
-        // Extra input cannot advance a prepared score. An installed carry,
-        // like an ordinary loose drag, keeps the original gripping pointer.
-        if(current.paired||current.score!==null||current.handles.scoreTaken?.())cancelGrab();
-        return;
-      }
-      const second={id:e.pointerId,x:e.clientX,y:e.clientY,at:e.timeStamp};
-      if(!current.started&&e.timeStamp-current.at>=gripDelay&&
-         current.handles.startScore?.(second.x,second.y,true)===true){
-        current.second=second;current.score=second.id;current.paired=true;
-        current.holdX=current.x;current.holdY=current.y;
-        canvas.setPointerCapture(second.id);e.preventDefault();return;
-      }
-      transferToPinch(current,second);return;
+      // The accepted first tissue owns the gesture immediately and
+      // throughout flexing. Even an invalid second ray cannot open pinch.
+      const second={id:e.pointerId,x:e.clientX,y:e.clientY};
+      current.second=second;
+      if(current.handles.startScore?.(second.x,second.y,true)===true){
+        current.score=second.id;current.paired=true;
+      }else current.handles.scoreMiss?.('target');
+      canvas.setPointerCapture(second.id);return;
     }
     const enhanced=canScore();
     if(!pointers.size&&e.button===0&&(enhanced||!e.shiftKey)){
@@ -87,15 +76,22 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       if(handles){
         e.preventDefault();
         grab={id:e.pointerId,kind:e.pointerType,enhanced,handles,sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY,
-          at:e.timeStamp,loose:!!loose,started:false,score:null,paired:false,second:null};
+          at:e.timeStamp,loose:!!loose,started:false,score:null,paired:false,touchedPair:false,second:null};
         if(enhanced&&!loose&&e.pointerType!=='touch'&&e.shiftKey&&handles.startScore?.(grab.x,grab.y,false)===true)
           grab.score=grab.id;
         canvas.setPointerCapture(e.pointerId);if(loose||!handles.tap)lastTap=0;return;
       }
     }
     canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:e.timeStamp,d:0,pan:e.button===2||e.shiftKey});
-    if(pointers.size===2){gesture=pair();for(const p of pointers.values())p.d=99;}
+    const blank=e.pointerType==='touch'&&canPinchAt(e.clientX,e.clientY)===true;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:e.timeStamp,d:0,pan:e.button===2||e.shiftKey,blank});
+    if(pointers.size===2){
+      // Both start rays, not the later positions, decide this gesture.
+      pinchBlocked=pinchBlocked||[...pointers.values()].some(p=>!p.blank);
+      gesture=pinchBlocked?null:pair();
+      for(const p of pointers.values())p.d=99;
+      if(e.pointerType==='touch')e.preventDefault();
+    }
     onInteraction();
   });
   canvas.addEventListener('pointermove',e=>{
@@ -106,10 +102,6 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       part.x=e.clientX;part.y=e.clientY;
       if(primary){
         if(!current.started)current.started=Math.hypot(current.x-current.sx,current.y-current.sy)>3;
-        if(second&&!current.handles.scoreTaken?.()&&
-           Math.hypot(current.x-current.holdX,current.y-current.holdY)>gripSlop){
-          transferToPinch(current,second);return;
-        }
         // On some platforms the first pointermove without Shift arrives
         // before keyup. That still ends the line, never authors a cut.
         if(current.score===current.id&&!e.shiftKey){
@@ -121,7 +113,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
         for(const p of [...samples,e]){
           if(current.handles.scoreMove?.(p.clientX,p.clientY)===false){
             endScore(current,false);
-            if(second)transferToPinch(current,second);
+            if(second)current.handles.scoreMiss?.('path');
             break;
           }
         }
@@ -134,10 +126,11 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     const dx=e.clientX-p.x,dy=e.clientY-p.y,unit=canvas.clientHeight||1;
     p.d+=Math.hypot(dx,dy);p.x=e.clientX;p.y=e.clientY;
     if(pointers.size===2){
+      if(!gesture)return;
       const next=pair();
       n.pan((next.x-gesture.x)/unit,(next.y-gesture.y)/unit);
       n.zoom(Math.max(gesture.d,3)/Math.max(next.d,3));gesture=next;
-    }else if(p.d>3){
+    }else if(!pinchBlocked&&p.d>3){
       if(p.pan)n.pan(dx/unit,dy/unit);
       else n.rotate(dx/unit,dy/unit);
     }
@@ -162,6 +155,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     }
     const p=pointers.get(e.pointerId);if(!p)return;
     pointers.delete(e.pointerId);gesture=null;releaseCapture(e.pointerId);
+    if(!pointers.size)pinchBlocked=false;
     if(!p.pan&&e.type==='pointerup'&&p.d<7&&e.timeStamp-p.t<470)
       tapAt(p.x,p.y,e.timeStamp);
   };

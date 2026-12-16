@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attachInput} from '../web/input.js';
 
-function fixture({loose=false,secondary=true,enabled=true}={}){
+function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true}={}){
   const calls=[],capture=new Set();
   globalThis.window=new EventTarget();
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null,querySelectorAll:()=>[]});
@@ -15,12 +15,12 @@ function fixture({loose=false,secondary=true,enabled=true}={}){
     move:(x,y)=>calls.push(['move',x,y]),
     finish:(ok,x,y,why)=>calls.push(['finish',ok,x,y,why]),
     startScore:(x,y,dual)=>{calls.push(['score',x,y,dual]);return !dual||secondary;},
-    scoreMove:(x,y)=>{calls.push(['trace',x,y]);return true;},
+    scoreMove:(x,y)=>{calls.push(['trace',x,y]);return validMove(x,y);},
     endScore:normal=>calls.push(['end',normal]),
     scoreTaken:()=>taken,carrying:()=>carrying
   };
-  const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,onInteraction(){},
-    onTissue:()=>handles,onGrab:()=>loose?{move:handles.move,finish:handles.finish}:null,
+  const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,canPinchAt:blank,onInteraction(){},
+    onTissue:()=>tissue?handles:null,onGrab:()=>loose?{move:handles.move,finish:handles.finish}:null,
     onTap(){},onShortcut(){}});
   function pointer(type,{x=140,y=400,id=1,kind='mouse',shift=false,button=0,at=100}={}){
     const e=new Event(type,{cancelable:true});
@@ -79,21 +79,66 @@ test('an established phone anchor remains captured when the valid cutting finger
     ['end',true],['move',162,422],['finish',true,162,422,'drag']]);
 });
 
-test('quick ordinary touch pinch does not arm, and movement of the anchored finger cancels an unconfirmed score',()=>{
-  const a=fixture(),kind='touch';
-  a.pointer('pointerdown',{kind,at:100});
-  a.pointer('pointerdown',{kind,id:2,x:255,at:135});
-  a.pointer('pointermove',{kind,id:2,x:270,at:150});
-  assert(!a.calls.some(c=>Array.isArray(c)&&c[0]==='score'));
-  assert(a.calls.includes('pinch'));
-  a.adapter.clear();a.calls.length=0;
-  a.pointer('pointerdown',{kind,at:100});
-  a.pointer('pointerdown',{kind,id:2,x:255,at:290});
-  a.pointer('pointermove',{kind,x:150,at:306});
-  a.pointer('pointermove',{kind,id:2,x:270,at:325});
-  assert.deepEqual(a.calls[0],['score',255,400,true]);
-  assert(a.calls.some(c=>Array.isArray(c)&&c[0]==='finish'&&c[1]===false));
-  assert(a.calls.includes('pinch'));
+test('the immediate or already-flexed attached grip reserves the second touch for a real score',()=>{
+  for(const flexed of [false,true]){
+    const a=fixture(),kind='touch';
+    a.pointer('pointerdown',{kind,at:100});
+    if(flexed)a.pointer('pointermove',{kind,x:150,at:104});
+    a.pointer('pointerdown',{kind,id:2,x:255,at:110});
+    a.pointer('pointermove',{kind,id:2,x:260,at:128});
+    a.pointer('pointermove',{kind,x:161,at:136});
+    a.pointer('pointermove',{kind,id:2,x:266,at:144});
+    a.pointer('pointerup',{kind,id:2,x:266,at:150});
+    assert.deepEqual([...a.capture],[1]);
+    assert.deepEqual(a.calls.filter(c=>Array.isArray(c)&&['score','trace','end'].includes(c[0])),
+      [['score',255,400,true],['trace',260,400],['trace',266,400],['end',true]]);
+    assert(!a.calls.includes('pinch')&&!a.calls.includes('orbit'));
+    assert(!a.calls.some(c=>c[0]==='finish'));
+    a.pointer('pointerup',{kind,x:161,at:172});
+  }
+});
+
+test('wrong initial second hits and a broken score stay with the attached grip, never camera',()=>{
+  for(const secondary of [false,true]){
+    const a=fixture({secondary,validMove:x=>x<270}),kind='touch';
+    a.pointer('pointerdown',{kind,at:100});
+    a.pointer('pointerdown',{kind,id:2,x:255,at:260});
+    a.pointer('pointermove',{kind,id:2,x:266,at:278});
+    a.pointer('pointermove',{kind,id:2,x:280,at:290});
+    a.pointer('pointerup',{kind,id:2,x:280,at:320});
+    assert.deepEqual([...a.capture],[1]);
+    assert(!a.calls.includes('pinch')&&!a.calls.includes('orbit'));
+    assert(!a.calls.some(c=>c[0]==='end'&&c[1]===true));
+    a.pointer('pointerdown',{kind,id:3,x:255,at:340});
+    assert(a.capture.has(3),'one retry with the existing real grip');
+    a.pointer('pointercancel',{kind,id:3,x:255,at:360});
+    a.pointer('pointerup',{kind,at:380});
+  }
+});
+
+test('pinch admits only two blank starts in either order; occupancy is latched at down',()=>{
+  for(const occupied of [[],[110],[220],[110,220]]){
+    const seen=[],a=fixture({tissue:false,blank:x=>{seen.push(x);return !occupied.includes(x);}}),kind='touch';
+    a.pointer('pointerdown',{kind,x:110,id:1});
+    a.pointer('pointerdown',{kind,x:220,id:2});
+    a.pointer('pointermove',{kind,x:230,id:2});
+    a.pointer('pointermove',{kind,x:125,id:1});
+    assert.deepEqual(seen,[110,220]);
+    assert.equal(a.calls.filter(x=>x==='pinch').length,occupied.length?0:2);
+    if(occupied.length){
+      a.pointer('pointerup',{kind,x:230,id:2});
+      a.pointer('pointermove',{kind,x:130,id:1});
+      assert(!a.calls.includes('orbit'));
+      a.pointer('pointerdown',{kind,x:300,id:3});
+      a.pointer('pointermove',{kind,x:310,id:3});
+      assert(!a.calls.includes('pinch'),'a third start cannot hijack the already blocked gesture');
+      a.pointer('pointerup',{kind,x:310,id:3});
+    }else a.pointer('pointerup',{kind,x:230,id:2});
+    a.pointer('pointerup',{kind,x:130,id:1});
+    a.pointer('pointerdown',{kind,x:300,id:4});a.pointer('pointerdown',{kind,x:350,id:5});
+    a.pointer('pointermove',{kind,x:360,id:5});
+    assert.equal(a.calls.filter(x=>x==='pinch').length,occupied.length?1:3);
+  }
 });
 
 test('loose-piece priority is unaffected by Shift or a further finger',()=>{

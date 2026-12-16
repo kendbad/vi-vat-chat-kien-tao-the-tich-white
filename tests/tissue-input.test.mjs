@@ -70,14 +70,13 @@ test('attached loss of capture clears preview transport and an empty drag falls 
   assert.deepEqual(empty.calls,[['loose','pick'],['tissue','pick',40,60,'touch'],['empty','rotate']]);
 });
 
-test('a stationary first contact yields to a deliberate two-finger zoom, never to a cut',()=>{
+test('a stationary attached first contact cannot become camera pinch',()=>{
   const f=fixture();
   f.emit('pointerdown',40,60,1,'touch');
   f.emit('pointerdown',70,60,2,'touch');
   f.emit('pointermove',90,65,2,'touch');
   f.emit('pointerup',90,65,2,'touch');
   f.emit('pointerup',40,60,1,'touch');
-  assert.ok(f.calls.some(x=>x[0]==='tissue'&&x[1]==='finish'&&x[2]===false&&x[5]==='cancel'));
-  assert.ok(f.calls.some(x=>x[0]==='empty'&&x[1]==='zoom'));
+  assert.ok(!f.calls.some(x=>x[0]==='empty'&&x[1]==='zoom'));
   assert.ok(!f.calls.some(x=>x[0]==='tissue'&&x[1]==='finish'&&x[2]===true));
 });

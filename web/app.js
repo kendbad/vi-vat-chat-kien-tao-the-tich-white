@@ -16,6 +16,7 @@ import {phaseName,operationName,clockExtent} from './phases.js';
 import {RealmClock,rateFromPosition,DEFAULT_RATE_POSITION} from './realm-clock.js';
 import {Navigation} from './navigation.js';
 import {attachInput} from './input.js';
+import {pinchIsBlank} from './pinch-background.js';
 import {createRenderer,compose} from './studio.js';
 import {fragmentOptions,keepDetachedFraming} from './fragments.js';
 import {placementAt,withoutPlacements,maxPlacements} from './placements.js';
@@ -256,7 +257,7 @@ function refreshInteractionHint(){
       'Giữ mô để quan sát':'Giữ đúng mô · Vuốt qua hai đầu vạch để tỉa'):
       canGrabFragment()?'Giữ và kéo mảnh đã rơi để dời.':
       ['beauty','clay'].includes(mode)?'Chạm mô để giữ · Kéo nền trống để xoay':
-      coarse?'Kéo để xoay · Chụm để thu phóng · Chạm để đo':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
+      coarse?'Kéo để xoay · Chụm trên nền trống để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
     if(hint.textContent!==text)hint.textContent=text;
     return;
   }
@@ -269,7 +270,7 @@ function refreshInteractionHint(){
     canGrabFragment()?'Chạm và kéo mảnh đã rơi để dời.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
       coarse?'Giữ một ngón · Rạch bằng ngón kia':'Shift + kéo để rạch · Kéo nền trống để xoay':
-    coarse?'Kéo để xoay · Chụm để thu phóng · Chạm để đo':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
+    coarse?'Kéo để xoay · Chụm trên nền trống để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
   if(hint.textContent!==text)hint.textContent=text;
 }
 function cancelPlacement(){
@@ -486,6 +487,10 @@ function onCanvas([x,y]){
   const top=document.elementFromPoint?.(x,y);
   return !top||top===cv;
 }
+function canPinchAt(x,y){
+  return !!s&&!document.hidden&&!panel.open&&!n.flight&&drawnScope===phaseScope()&&
+    drawnPhase===evaluatedPhase&&onCanvas([x,y])&&sceneRay(x,y)&&pinchIsBlank(ray,s);
+}
 function contactPin(id,screen,response,owner,previous,cached){
   if(!onCanvas(screen))return null;
   const hit=organicHit(...screen,cached),target=tissueTarget(id,hit,response,s.radius);
@@ -621,16 +626,29 @@ function touchTissue(x,y,kind){
   }
   return {
     startScore(a,b,isDual){
+      if(isDual){previewMove=null;clearArmed();attempt=null;}
       if(!valid()||ticket||trace||carry||!originalGrip)return false;
       // The second finger may score a real supporting neck, which does
       // not necessarily share the gripped organ's bud. Its whole trail
       // still belongs to one true first-visible source.
-      const candidateResponse=isDual?{reach:0}:response;
-      const sample=scoreSampler(id,candidateResponse),first=sample([a,b]);
+      const candidateResponse=isDual?{reach:0}:response,screen=[a,b];
+      let sample=scoreSampler(id,candidateResponse),first=sample(screen);
       if(!first)return false;
+      if(isDual&&response.move(world.set(0,0,0))){
+        // Return from temporary bending before pinning the score. If the
+        // same screen point no longer hits the same tissue, do not retarget.
+        renderer.shadowMap.needsUpdate=true;requestDraw(0);
+        sample=scoreSampler(id,candidateResponse);
+        const restored=sample(screen,first.owner);
+        if(!sameTissueTarget(first.target,restored?.target))return false;
+        first=restored;
+      }
       clearArmed();attempt=null;dual=isDual;cutResponse=candidateResponse;
-      trace=new SurfaceScore(first,(screen,previous)=>sample(screen,first.owner,previous),{kind});
+      trace=new SurfaceScore(first,(p,previous)=>sample(p,first.owner,previous),{kind});
       return true;
+    },
+    scoreMiss(reason){
+      toast(reason==='path'?'Nét rạch phải nằm trên cùng một mô.':'Đã giữ mô. Đặt ngón thứ hai lên chỗ muốn rạch.');
     },
     scoreMove(a,b){
       if(!trace||!valid())return false;
@@ -1125,7 +1143,7 @@ function install(){
   });
   adapter=attachInput(cv,{
     navigation:()=>n,onTap:tap,onShortcut:shortcut,onGrab:grabFragment,onTissue:touchTissue,
-    canScore:()=>living(book.id),
+    canScore:()=>living(book.id),canPinchAt,
     onInteraction:()=>{
       if(armedScore||pendingScore)cancelPlacement();
       dismissProbe();if(n){n.auto=false;pressed($('turn'),false);}
