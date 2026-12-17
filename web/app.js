@@ -295,7 +295,7 @@ function refreshInteractionHint(){
   const text=pendingScore?'Đang kiểm tra phần được nắm':
     holdingPiece?'Kéo lên để nhấc · Buông để rơi':
     s?.wounds.resolved.some(w=>w.open&&w.hasSurface)?'Nắm phần có vết tỉa rồi kéo nhẹ.':
-    holdingTissue?(touch?'Bấm ngọn mềm hoặc lướt sát mô bằng ngón kia':'Giữ Shift và kéo ngay trên mô'):
+    holdingTissue?(touch?'Đã nắm cây · Bấm ngọn hoặc lướt ngang phiến':'Giữ Shift và kéo ngay trên mô'):
     canGrabFragment()?'Kéo mảnh đã rơi lên để nhấc.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
       coarse?'Chạm cây để nắm · Rê để xoay':'Chạm mô · Shift + kéo trên cây để tỉa':
@@ -358,13 +358,34 @@ function touchHandle(hit){
   const material=s.inspection.layers.find(o=>o.mesh===hit?.object)?.original;
   return beginTissueTouch(book.id,hit,{originalMaterial:material});
 }
+function visibleContact(x,y,reach){
+  const p=[x,y],hit=organicHit(x,y,null,reach>0);
+  if(hit)return {hit,contact:p,bias:[0,0]};
+  if(hit!==false||!onCanvas(p))return null;
+  // Finger pad, not a padded cut: a touch centre just outside a thin tip
+  // may hold only a real first-visible point within the physical footprint.
+  // It never looks through a loose fragment or through another first hit.
+  const rect=cv.getBoundingClientRect(),rays=living(book.id)?
+    prepareScoreRays(s.camera,rect,p,[s.model,s.fragments.layer],reach+1):null;
+  const angles=reach>4?12:8;
+  for(const scale of [.40,.72,1])for(let k=0;k<angles;k++){
+    const angle=k*2*Math.PI/angles,dx=reach*scale*Math.cos(angle),dy=reach*scale*Math.sin(angle),target=[x+dx,y+dy];
+    if(!onCanvas(target))continue;
+    const hit=organicHit(...target,rays);
+    if(hit)return {hit,contact:target,bias:[dx,dy]};
+  }
+  return null;
+}
 // Bích Tuyền is a background ecosystem. Its living tissue responds to
 // contact, but newer gestures cannot author cuts to that tissue.
-function touchDense(x,y){
+function touchDense(x,y,reach){
   if(!s||!n||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
-  let hit=organicHit(x,y),response=touchHandle(hit);
+  const pick=visibleContact(x,y,reach);
+  if(!pick)return null;
+  const {contact,bias}=pick;
+  let hit=pick.hit,response=touchHandle(hit);
   if(!response)return null;
   const scope=phaseScope(),target=tissueTarget(book.id,hit,response,s.radius);
   const plane=new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
@@ -373,18 +394,18 @@ function touchDense(x,y){
   n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
   ui.classList.add('holding-tissue');
   dismissProbe();$('message').hidden=true;paintTime();
-  previewMove=()=>!!response?.compliant&&response.move(s.camera.getWorldDirection(world).multiplyScalar(response.reach*.045));
+  previewMove=()=>!!response?.compliant&&response.move(s.camera.getWorldDirection(world).multiplyScalar(response.reach*.075));
   requestDraw(0);
   return {
     refresh(){
       response?.restore();
-      const pick=organicHit(x,y);
+      const pick=organicHit(...contact);
       hit=sameTissueTarget(target,tissueTarget(book.id,pick,response,s.radius))?pick:null;
       response=hit&&touchHandle(hit);
     },
     allowOrbit:()=>true,
     move(a,b){
-      previewMove=()=>response&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
+      previewMove=()=>response&&sceneRay(a+bias[0],b+bias[1])&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
     },
@@ -476,7 +497,7 @@ function scoreSampler(id,response){
   };
   return sample;
 }
-function carryScorePiece(scene,match,startScreen){
+function carryScorePiece(scene,match,startScreen,bias=[0,0]){
   let stage=scene.fragments,record=stage.held;
   if(!record||record.key!==match.key)return null;
   const touch=new Vector3().fromArray(match.point),world=new Vector3(),start=record.motion.position.clone();
@@ -493,7 +514,7 @@ function carryScorePiece(scene,match,startScreen){
       moved=screenGap([a,b],origin)>=2.5;
       if(!moved)return false;
     }
-    if((!movable&&!pickup)||s!==scene||!sceneRay(a,b)||!ray.ray.intersectPlane(plane,world))return false;
+    if((!movable&&!pickup)||s!==scene||!sceneRay(a+bias[0],b+bias[1])||!ray.ray.intersectPlane(plane,world))return false;
     world.sub(touch).add(start);
     // Even when the archive is full, a straight lift/drop needs no edit.
     if(!movable)world.set(start.x,world.y,start.z);
@@ -524,9 +545,9 @@ function carryScorePiece(scene,match,startScreen){
     }
   };
 }
-function touchTissue(x,y,kind){
-  if(book.id==='dense')return touchDense(x,y);
-  return touchLiving(x,y,kind);
+function touchTissue(x,y,kind,reach){
+  if(book.id==='dense')return touchDense(x,y,reach);
+  return touchLiving(x,y,kind,reach);
 }
 const screenGap=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 function pinHit(pin){
@@ -607,30 +628,17 @@ function sameWoundSurface(pin,hit){
   return ids.filter(i=>face.includes(i)).length>=2&&
     hit.point.distanceTo(new Vector3().fromArray(pin.point))<=Math.max(1e-8,longest*1e-5);
 }
-function touchLiving(x,y,kind,mouseEdge=false){
+function touchLiving(x,y,kind,reach=0){
   if(!s||!n||!living(book.id)||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||pendingScore||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
-  let contact=[x,y],hit=organicHit(x,y,null,mouseEdge);
-  if(mouseEdge&&hit===false){
-    // A mouse click at the silhouette can miss sub-pixel skin. Resolve a
-    // real nearby visible witness, then require the stroke itself to
-    // enter that SAME owner within its first local samples.
-    const rect=cv.getBoundingClientRect(),rays=prepareScoreRays(s.camera,rect,contact,[s.model,s.fragments.layer],5);
-    for(const radius of [1.6,3.2]){
-      for(let k=0;k<8;k++){
-        const θ=k*Math.PI/4,p=[x+Math.cos(θ)*radius,y+Math.sin(θ)*radius];
-        if(!onCanvas(p))continue;
-        const near=organicHit(...p,rays);
-        if(near){contact=p;hit=near;break;}
-      }
-      if(hit)break;
-    }
-  }
-  let response=touchHandle(hit);
+  const pick=visibleContact(x,y,reach);
+  if(!pick)return null;
+  const {contact,bias}=pick;
+  let hit=pick.hit,response=touchHandle(hit);
   if(!response)return null;
   const id=book.id,scope=phaseScope(),viewMode=mode;
-  const initialGrip={screen:contact,target:tissueTarget(id,hit,response,s.radius),response};
+  const initialGrip={screen:contact,pointer:[x,y],bias,target:tissueTarget(id,hit,response,s.radius),response};
   const plane=new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
   const world=new Vector3();
   let latest=[x,y],trace,attempt,ticket,carry,dual=false,handedOff=false,live=true,tipGrip,press;
@@ -647,7 +655,7 @@ function touchLiving(x,y,kind,mouseEdge=false){
   holdingTissue=true;tissueInputKind=kind;
   n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
   ui.classList.add('holding-tissue');dismissProbe();$('message').hidden=true;paintTime();
-  previewMove=()=>!!response?.compliant&&response.move(s.camera.getWorldDirection(world).multiplyScalar(response.reach*.045));
+  previewMove=()=>!!response?.compliant&&response.move(s.camera.getWorldDirection(world).multiplyScalar(response.reach*.075));
   requestDraw(0);
   const restore=()=>{
     previewMove=null;
@@ -746,7 +754,7 @@ function touchLiving(x,y,kind,mouseEdge=false){
       }
       ticket.done=true;
       if(ticket.match?.held){
-        carry=carryScorePiece(s,ticket.match,grip?.screen);
+        carry=carryScorePiece(s,ticket.match,grip?.pointer??grip?.screen,grip?.bias);
         if(carry){
           holdingPiece=true;ui.classList.add('holding-fragment');
           carry.move(...latest);
@@ -805,19 +813,21 @@ function touchLiving(x,y,kind,mouseEdge=false){
       attempt=tipGrip;tipGrip=null;handedOff=true;latest=[a,b];
       return true;
     },
-    startScore(a,b,isDual,anchor){
+    startScore(a,b,isDual,anchor,reach=0){
       if(!tracking()||!initialGrip.target||ticket||trace||carry||handedOff)return false;
       restore();attempt=null;dual=isDual;
       n.holdRenderedOrbit();
       if(!dual)tipGrip=null;
       const start=[a,b],raw=scoreSampler(id,{reach:0});
       const first=raw(start);
-      // The tip must touch the specimen, or begin just off a visible edge.
-      // It cannot line up a hit from a remote point in empty space.
+      // An inset finger should be allowed to approach a small leaf after
+      // the other finger really anchored. Only the witnessed skin can be
+      // marked, and beginning too far away still never arms it.
       if(!first?.target&&!first?.air)return false;
+      const approach=dual?Math.min(34,Math.max(26,reach*2+10)):7;
       let owner=first?.target?first.owner:!dual?ownerOf(initialGrip.target):null,entered=!!first?.target;
       const local=(xy,_,prev)=>{
-        if(!entered&&screenGap(xy,start)>7)return null;
+        if(!entered&&screenGap(xy,start)>approach)return null;
         const pin=raw(xy,undefined,prev);
         if(pin?.target){
           if(owner&&pin.owner!==owner)return null;
@@ -869,7 +879,7 @@ function touchLiving(x,y,kind,mouseEdge=false){
         return;
       }
       if(handedOff||!hit)return;
-      previewMove=()=>response&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
+      previewMove=()=>response&&sceneRay(a+bias[0],b+bias[1])&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
     },
@@ -1379,7 +1389,7 @@ function install(){
   });
   adapter=attachInput(cv,{
     navigation:()=>n,onTap:tap,onShortcut:shortcut,onGrab:grabFragment,onTissue:touchTissue,
-    canScore:()=>living(book.id),onMouseEdge:(x,y,kind)=>touchLiving(x,y,kind,true),
+    canScore:()=>living(book.id),onMouseEdge:(x,y,kind)=>touchLiving(x,y,kind,3.2),
     onInteraction:()=>{
       dismissProbe();if(n){n.auto=false;pressed($('turn'),false);}
       requestDraw(950);

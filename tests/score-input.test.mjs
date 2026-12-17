@@ -17,11 +17,11 @@ function fixture({enabled=true,tissue=()=>true,loose=false,validMove=()=>true,fi
     regripScore:findPull,takeRegrip:canPull
   };
   attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,onInteraction(){},onShortcut(){},
-    onTissue:(x,y)=>tissue(x,y)?hold:null,onGrab:()=>loose?{move:hold.move,finish:hold.finish}:null,
+    onTissue:(x,y,kind,reach)=>tissue(x,y,kind,reach)?hold:null,onGrab:()=>loose?{move:hold.move,finish:hold.finish}:null,
     onTap:()=>seen.push('probe')});
-  const p=(type,{x=100,y=300,id=1,kind='touch',shift=false,button=0,at=100}={})=>{
+  const p=(type,{x=100,y=300,id=1,kind='touch',shift=false,button=0,at=100,width=1,height=1}={})=>{
     const e=new Event(type,{cancelable:true});Object.defineProperty(e,'timeStamp',{value:at});
-    Object.assign(e,{pointerId:id,pointerType:kind,clientX:x,clientY:y,shiftKey:shift,button});canvas.dispatchEvent(e);
+    Object.assign(e,{pointerId:id,pointerType:kind,clientX:x,clientY:y,shiftKey:shift,button,width,height});canvas.dispatchEvent(e);
   };
   const shift=()=>{
     const e=new Event('keyup');Object.assign(e,{code:'ShiftLeft',key:'Shift',shiftKey:false});window.dispatchEvent(e);
@@ -157,4 +157,34 @@ test('a deliberate outward pull can switch the active grip without committing a 
   a.p('pointerup',{id:2,x:143,at:265});
   a.p('pointermove',{x:105,at:285});
   assert.deepEqual(a.seen.at(-1),['orbit',5/700,0]);
+});
+
+test('a physical finger footprint is bounded; mouse receives no tissue generosity',()=>{
+  const seen=[],a=fixture({tissue:(_x,_y,kind,reach)=>{seen.push([kind,reach]);return false;}});
+  a.p('pointerdown',{id:1,kind:'touch',width:20,height:19});
+  a.p('pointerup',{id:1,kind:'touch'});
+  a.p('pointerdown',{id:1,kind:'touch',width:50,height:60,at:500});
+  a.p('pointerup',{id:1,kind:'touch',at:550});
+  a.p('pointerdown',{id:1,kind:'mouse',width:50,height:60,at:900});
+  assert.deepEqual(seen,[['touch',20*.46],['touch',13],['mouse',0]]);
+});
+test('a slight thumb roll and a 64 ms stagger are distinct from moving the camera',()=>{
+  const a=fixture();
+  a.p('pointerdown',{at:100,width:20,height:20});
+  a.p('pointermove',{x:104,y:302,at:133,width:20,height:20});
+  assert(!a.seen.some(c=>c[0]==='orbit'));
+  a.p('pointerdown',{id:2,x:128,y:316,at:164,width:20,height:20});
+  a.p('pointermove',{id:2,x:131,y:340,at:195});
+  a.p('pointerup',{id:2,x:132,y:340,at:235});
+  assert.deepEqual(a.commands(),[['start',128,316,true,[104,302]],['sample',131,340],
+    ['end',true,[132,340],[104,302]]]);
+});
+test('a small native release roll keeps the last witnessed motion, not a synthetic final sample',()=>{
+  const a=fixture();
+  a.p('pointerdown',{at:100});
+  a.p('pointerdown',{id:2,x:125,y:310,at:230,width:20,height:20});
+  a.p('pointermove',{id:2,x:125,y:342,at:280});
+  a.p('pointerup',{id:2,x:128,y:346,at:300});
+  assert.deepEqual(a.commands(),[['start',125,310,true,[100,300]],['sample',125,342],
+    ['end',true,[128,346],[100,300]]]);
 });

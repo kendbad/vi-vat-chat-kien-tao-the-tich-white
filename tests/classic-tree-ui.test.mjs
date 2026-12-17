@@ -110,7 +110,7 @@ test('Bích Tuyền keeps physical plant touch and its stone tool, but exposes n
   const html=readFileSync('web/index.html','utf8'),app=readFileSync('web/app.js','utf8');
   assert.doesNotMatch(html,/id="cutGuide"/);
   assert.doesNotMatch(app,/touchDenseGuide|citedGuide|CutTrace|canonical\.organ/);
-  assert.match(app,/if\(book.id==='dense'\)return touchDense\(x,y\)/);
+  assert.match(app,/if\(book.id==='dense'\)return touchDense\(x,y,reach\)/);
   const touch=app.slice(app.indexOf('function touchDense('),app.indexOf('function drawScore('));
   assert.match(touch,/response\.move\(/);
   assert.match(touch,/response\.restore\(/);

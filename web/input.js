@@ -1,6 +1,8 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
 // A held specimen and the transient cutting tip can be different pointers.
-const scoreReleaseSlop=2, coDownMs=48, tissueHoldMs=85;
+const scoreReleaseSlop=2,coDownMs=48;
+const fingerReach=e=>e.pointerType==='touch'?
+  Math.min(13,Math.max(8.5,.46*Math.max(e.width||1,e.height||1))):0;
 export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,onMouseEdge,canScore=()=>true}){
   const pointers=new Map(),keys=new Set(),parked=new Map(),releases=[];
   const pads={move:[0,0],look:[0,0]};
@@ -10,8 +12,8 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     lastTap=twice?0:t;lastX=x;lastY=y;
     callback?.(x,y,!!twice);
   }
-  const newGrab=(id,kind,x,y,at,handles,enhanced,loose=false)=>({
-    id,kind,enhanced,handles,sx:x,sy:y,x,y,at,loose,started:false,score:null,
+  const newGrab=(id,kind,x,y,at,handles,enhanced,loose=false,reach=0)=>({
+    id,kind,enhanced,handles,sx:x,sy:y,x,y,at,loose,reach,started:false,score:null,
     paired:false,touchedPair:false,second:null
   });
   const finishGrab=(commit,x=grab?.x,y=grab?.y,reason='cancel',stamp)=>{
@@ -40,7 +42,10 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     current.handles.endScore?.(normal,point,pullOrigin);
   }
   function scoreRelease(e,last){
-    return e.type==='pointerup'&&Math.hypot(e.clientX-last.x,e.clientY-last.y)<=scoreReleaseSlop;
+    // A finger can roll a few CSS pixels as touch ends. The app never
+    // adds that unwitnessed remainder to the material path.
+    const slop=e.pointerType==='touch'?Math.max(6,(last.reach??0)*.70):scoreReleaseSlop;
+    return e.type==='pointerup'&&Math.hypot(e.clientX-last.x,e.clientY-last.y)<=slop;
   }
   const clear=()=>{
     cancelGrab();
@@ -92,7 +97,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   }
   function startSecondScore(current,second){
     if(!current.enhanced)return;
-    if(current.handles.startScore?.(second.sx,second.sy,true,[current.x,current.y])===true){
+    if(current.handles.startScore?.(second.sx,second.sy,true,[current.x,current.y],second.reach)===true){
       current.score=second.id;current.paired=true;
     }
   }
@@ -125,12 +130,12 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
         if(current.enhanced&&current.score!==null)cancelGrab();
         return;
       }
-      const second={id:e.pointerId,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,at:e.timeStamp};
+      const second={id:e.pointerId,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,at:e.timeStamp,reach:fingerReach(e)};
       const offset=e.timeStamp-current.at;
       const coDown=!current.started&&!current.paired&&offset>=0&&offset<=coDownMs;
       // Walking the camera over a plant cannot produce a grip. A already
       // touching real tissue must have settled before a new contact of B.
-      const settled=!current.started&&offset>=tissueHoldMs;
+      const settled=!current.started&&offset>coDownMs;
       if(!coDown&&(!settled||!current.enhanced))return;
       const regrip=settled&&current.handles.regripScore?.(second.x,second.y);
       if(regrip==='ready'){
@@ -150,13 +155,13 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     }
     const enhanced=canScore();
     if(!pointers.size&&e.button===0&&(enhanced||!e.shiftKey)){
-      const loose=onGrab?.(e.clientX,e.clientY);
+      const loose=onGrab?.(e.clientX,e.clientY),reach=fingerReach(e);
       const steady=enhanced&&e.pointerType!=='touch'&&e.shiftKey;
-      const handles=loose||onTissue?.(e.clientX,e.clientY,e.pointerType)||
+      const handles=loose||onTissue?.(e.clientX,e.clientY,e.pointerType,reach)||
         (steady?onMouseEdge?.(e.clientX,e.clientY,e.pointerType):null);
       if(handles){
         e.preventDefault();
-        grab=newGrab(e.pointerId,e.pointerType,e.clientX,e.clientY,e.timeStamp,handles,enhanced,!!loose);
+        grab=newGrab(e.pointerId,e.pointerType,e.clientX,e.clientY,e.timeStamp,handles,enhanced,!!loose,reach);
         if(enhanced&&!loose&&e.pointerType!=='touch'&&e.shiftKey&&handles.startScore?.(grab.x,grab.y,false)===true)
           grab.score=grab.id;
         canvas.setPointerCapture(e.pointerId);if(loose||!handles.tap)lastTap=0;return;
@@ -191,8 +196,10 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       part.x=e.clientX;part.y=e.clientY;
       if(second?.trial){choosePair(current);return;}
       if(primary){
-        if(!current.started&&(!current.second||current.score===null))
-          current.started=Math.hypot(current.x-current.sx,current.y-current.sy)>3;
+        if(!current.started&&(!current.second||current.score===null)){
+          const slack=current.kind==='touch'&&!current.loose?Math.max(5.5,current.reach*.60):3;
+          current.started=Math.hypot(current.x-current.sx,current.y-current.sy)>slack;
+        }
         // On some platforms the first pointermove without Shift arrives
         // before keyup. End at the last real sampled point, not the mouse jump.
         if(current.score===current.id&&!e.shiftKey){
@@ -214,7 +221,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
         // A live surface can flex AND orbit. Only an actual loose piece
         // or deliberate pull owns the drag; a contact alone never does.
         if(!current.loose&&!current.second&&!parked.size&&current.handles.allowOrbit?.()&&
-           !current.handles.carrying?.()&&!current.handles.scoreTaken?.())orbit(dx,dy);
+           !current.handles.carrying?.()&&!current.handles.scoreTaken?.()&&(dx||dy)){current.started=true;orbit(dx,dy);}
       }
       return;
     }

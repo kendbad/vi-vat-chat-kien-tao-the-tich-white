@@ -2,7 +2,8 @@
 // only to choose points on the rendered specimens; CDP provides events.
 const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(process.argv[2]||'dist');
-const all='grip,release,press,nearPinch,blank,partial,dense,live,mouse';
+const realistic=new Set(['approach','edgeGrip','thumbDrift','settledShort','farStart']);
+const all='grip,release,press,nearPinch,blank,partial,dense,live,mouse,approach,edgeGrip,thumbDrift,settledShort,farStart';
 const requested=!process.argv[3]||process.argv[3]==='all'?all:process.argv[3];
 const MIME={'.js':'text/javascript','.css':'text/css','.html':'text/html','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const server=http.createServer((req,res)=>{
@@ -23,7 +24,7 @@ const authKey='vmm.formlab.1';
    const saved=JSON.parse(localStorage.getItem(authKey)).variants[id], fragments=stage?.fragments;
    return {edits:saved.edits,wounds:saved.woundV1??[],held:fragments?.held?.key??null,active:fragments?.active.length,
      pieces:fragments?.records.map(f=>[f.key,f.motion.position.toArray()]),
-     scopes:window.scopes,zoom:window.zooms,orbit:window.orbits,
+     scopes:window.scopes,zoom:window.zooms,orbit:window.orbits,events:window.angles,
      line:!document.getElementById('cutScore').hidden,
      contact:document.getElementById('lab').classList.contains('holding-tissue'),
      note:document.getElementById('message').textContent};
@@ -51,6 +52,10 @@ const authKey='vmm.formlab.1';
     const {Navigation}=await import('/navigation.js'),T=await import('/vendor/three.module.js');
     const take=Navigation.prototype.takeFrame;
     Navigation.prototype.takeFrame=function(...args){window.stage=this.studio;return take.apply(this,args);};
+    window.angles=[];
+    for(const t of ['pointerdown','pointercancel','pointerup','pointermove']){
+     document.getElementById('scene').addEventListener(t,e=>angles.push([t,e.pointerId,e.clientX,e.clientY,Math.round(e.timeStamp),e.width,e.height,e.isTrusted]),{capture:true});
+    }
     window.setSpeed=x=>{
      const e=document.getElementById('realmSpeed');e.value=String(x);e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'));
     };
@@ -144,21 +149,57 @@ const authKey='vmm.formlab.1';
       const h=at([x,y]);
       if(h?.object?.name==='Thân · mạch nước'){support=[x,y];break;}
      }
-     return {a:test==='release'||test==='partial'?support:grip,b,end,head,tail,blank,bud:path[0].target.bud,edges:site.edges.length};
+     let nearGrip=null;
+     if(test==='edgeGrip')for(const distance of [5,6,7,8])for(let t=0;t<16;t++){
+      const a=[grip[0]+Math.cos(t*Math.PI/8)*distance,grip[1]+Math.sin(t*Math.PI/8)*distance];
+      if(at(a)===false)nearGrip??=a;
+     }
+     return {a:test==='release'||test==='partial'?support:grip,nearGrip,b,end,head,tail,blank,bud:path[0].target.bud,edges:site.edges.length};
     }
     return across([112,304],[0,1])??across([112,304],[0,-1]);
    },test);
    assert(plan,'rendered contact plan');console.log(test,plan);
    const cdp=await ctx.newCDPSession(page),wait=ms=>page.waitForTimeout(ms),P=(id,p)=>[id,...p];
-   const touch=(type,ps=[],timestamp)=>cdp.send('Input.dispatchTouchEvent',{type,timestamp,touchPoints:ps.map(([id,x,y])=>({id,x,y,radiusX:1,radiusY:1,force:1}))});
+   const pad=realistic.has(test)?10:1;
+   const touch=(type,ps=[],timestamp)=>cdp.send('Input.dispatchTouchEvent',{type,timestamp,touchPoints:ps.map(([id,x,y])=>({id,x,y,radiusX:pad,radiusY:pad,force:1}))});
    const point=(a,b,t)=>a.map((x,i)=>x+(b[i]-x)*t);
-   const slip=async(a,b,end)=>{
-    const t=Date.now()/1000;await touch('touchStart',[P(1,a),P(2,b)],t);
+   const slip=async(a,b,end,t=Date.now()/1000)=>{
+    await touch('touchStart',[P(1,a),P(2,b)],t);
     for(let i=1;i<=5;i++)await touch('touchMove',[P(1,a),P(2,point(b,end,i/5))],t+i*.040);
    };
    const load=()=>page.waitForFunction(({id,authKey})=>JSON.parse(localStorage.getItem(authKey)).variants[id].edits.length===1,{id,authKey},{timeout:12000});
    async function start(a){await touch('touchStart',[P(1,a)]);await wait(130);}
-   if(test==='nearPinch'){
+   if(realistic.has(test)){
+    const clock=Date.now()/1000;
+    const a=test==='edgeGrip'?plan.nearGrip:plan.a;
+    assert(a,'one actual leaf near the contact');
+    await touch('touchStart',[P(1,a)],clock);
+    await wait(115);
+    const drift=test==='thumbDrift'?[a[0]+4,a[1]+2]:a;
+    if(drift!==a)await touch('touchMove',[P(1,drift)],clock+.14);
+    const b=test==='approach'||test==='farStart'?[plan.b[0],plan.b[1]-(test==='farStart'?43:20)]:plan.b;
+    const t=test==='settledShort'?clock+.064:clock+.23;
+    await slip(drift,b,plan.end,t);
+    const before=await state();
+    await touch('touchEnd',[P(2,plan.end)]);
+    if(process.env.EXPECT_BASELINE||test==='farStart'){
+     await wait(700);const after=await state();
+     assert.equal(after.edits.length,0,'verified old failure: no sever');
+     assert.equal(after.wounds.length,0,'verified old failure: no visible underlying mark');
+     console.log(test==='farStart'?'too far to arm':'old miss',test,'contact:',before.contact,'preview:',before.line,'cancel:',after.events.filter(x=>x[0]==='pointercancel').length,
+       'native samples:',after.events.slice(0,4));
+    }else{
+     assert(before.contact&&before.line,'actual grasp and preview');
+     await load();const after=await state();
+     assert.equal(after.edits[0].bud,plan.bud);
+     assert.equal(after.edits[0].sectionV1?.layer,'leaf');
+     assert.equal(after.scopes[0],'single-leaf');
+     assert.equal(after.pieces.length,1);
+     assert.equal(after.events.filter(x=>x[0]==='pointercancel').length,0);
+     console.log('native-shaped cut',test,'bud:',after.edits[0].bud,'scope:',after.scopes[0]);
+    }
+    await touch('touchEnd');
+   }else if(test==='nearPinch'){
     const a=plan.a,b=[243,337],clock=Date.now()/1000;
     await touch('touchStart',[P(1,a),P(2,b)],clock);
     await touch('touchMove',[P(1,[a[0]-17,a[1]]),P(2,[b[0]+17,b[1]])],clock+.030);

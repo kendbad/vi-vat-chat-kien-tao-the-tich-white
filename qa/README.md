@@ -51,3 +51,6 @@ Có thể truyền ca phân cách bằng dấu phẩy ở đối số thứ ba, 
 - **nearPinch, blank, partial, dense, mouse**: thu phóng không gây dấu; nền trống không thể mở thao tác tỉa; vết nhẹ không giả thành mảnh; Bích Tuyền chỉ chạm mô, vẫn có dụng cụ đá; chuột Shift chỉ tỉa trực tiếp trên cây.
 
 Không đo tốc độ dựng hình. Mọi điểm tương tác lấy từ hình đang vẽ, thao tác gửi qua CDP rồi đọc lại vật chất, vết và mảnh trên chính cảnh.
+
+- **approach, edgeGrip, thumbDrift, settledShort**: cùng lá Trúc Liên với điểm chạm báo 20 CSS px; bắt đầu vừa ở trước mép, tâm ngón giữ lệch mép vài pixel, ngón giữ trượt nhẹ, và ngón thứ hai đặt muộn 64 ms. Có thể chạy bộ này với `EXPECT_BASELINE=1` và gói V5 `ddeeaf9` để chứng minh cả bốn từng không ghi vết dù nhận sự kiện thật. Không dùng cờ đó cho gói đã sửa.
+- **farStart**: ngón đầu giữ hợp lệ nhưng ngón còn lại bắt đầu quá xa mép không thể tạo vết.

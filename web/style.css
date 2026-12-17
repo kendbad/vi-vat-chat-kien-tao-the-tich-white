@@ -17,7 +17,7 @@
 html,body,#lab,canvas{position:fixed;inset:0;margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
 body{background:var(--base);color:var(--ink);font:500 1rem/1.5 Manrope,system-ui,sans-serif;-webkit-text-size-adjust:100%;font-synthesis:none}
 #lab{user-select:none;-webkit-user-select:none;isolation:isolate;touch-action:none}
-canvas{display:block;outline:none;touch-action:none;cursor:grab;z-index:-4}
+canvas{display:block;outline:none;touch-action:none;-webkit-touch-callout:none;cursor:grab;z-index:-4}
 canvas:active{cursor:grabbing}
 #shade{position:absolute;inset:0;z-index:-3;pointer-events:none;background:linear-gradient(180deg,#0711179c,transparent 18%,transparent 70%,#0611166e 87%,#050e13bd)}
 button,input,select{font:inherit;color:inherit}
