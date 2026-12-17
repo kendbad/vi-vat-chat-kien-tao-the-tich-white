@@ -6,7 +6,7 @@ import * as mark from '../web/score-surface.js';
 const bounds={left:0,top:0,width:393,height:852};
 const close=(a,b)=>assert.ok(Math.hypot(...a.map((x,i)=>x-b[i]))<1e-5,JSON.stringify(a)+' vs '+JSON.stringify(b));
 
-test('a real score pin follows actual touched triangle coordinates, not a fixed screen slash',()=>{
+test('a real score pin follows actual touched triangle coordinates, not a free screen line',()=>{
   const camera=new PerspectiveCamera(36,393/852,.01,90);
   camera.position.z=3;camera.updateMatrixWorld();
   const g=new BufferGeometry();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Navigation} from '../web/navigation.js';
 import {PerspectiveCamera,Vector3} from '../web/vendor/three.module.js';
 
-test('arming a slash anchors to the last displayed orbit, not pending pan, zoom or drag',()=>{
+test('arming a direct trim anchors to the last displayed orbit, not pending pan, zoom or drag',()=>{
   const center=new Vector3(2,1,-3),camera=new PerspectiveCamera(38,1.2,.02,80);
   camera.position.set(5,7,6);camera.lookAt(center);
   const n=new Navigation({camera,center,target:center.clone(),radius:3});

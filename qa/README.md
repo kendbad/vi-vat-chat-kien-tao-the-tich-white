@@ -41,47 +41,13 @@ npm run build
 CHROMIUM=/path/to/chromium node qa/wounds-browser.cjs dist
 ~~~
 
-Có thể truyền danh sách ca phân cách bằng dấu phẩy ở đối số thứ ba, ví dụ
-`quick,heavyExact,heavyRelease,regrip,heal`. Bộ kiểm khởi tạo Site từ bản dựng
-cục bộ, gửi sự kiện CDP cảm ứng ở khung 390 × 704 và dùng Web Worker thật.
-Kiểm nét sáng qua khoảng trống, vết tại mô, tỉa Thiên Dung sát thân và Trúc Liên,
-nắm lại sau hơn 3 giây, cắt sâu hoặc lặp đúng vết, giữ đúng phía không rơi,
-thả ngón trước khi Worker trả, Diễn hóa khép vết mà không mất sẹo, tải lại và
-Hoàn tác, chuột Shift, thu phóng và loại trừ Bích Tuyền. Không thay bộ giải
-mảnh khi kiểm. Đây không phải xác nhận Safari hoặc hiệu năng iPhone thật.
+Có thể truyền ca phân cách bằng dấu phẩy ở đối số thứ ba, ví dụ
+`grip,press,live`. Bộ kiểm khởi tạo từ bản dựng cục bộ, dùng màn hình cảm ứng
+390 × 704, WebGL2 và Web Worker thật. Không thay bộ giải mảnh khi kiểm.
+Đây không phải xác nhận Safari iPhone thật.
 
+- **grip, release, live**: giữ mô thật, vuốt cục bộ rồi nhấc ngón tỉa; mảnh ở cùng cảnh, theo tay nếu được giữ, nếu không thì rơi. Diễn hóa +1× tiếp tục khi đang giữ.
+- **press**: bấm ngọn ngắn trên mô mảnh và có đủ hai mép; không xóa cả lá hoặc đổi sang mô khác.
+- **nearPinch, blank, partial, dense, mouse**: thu phóng không gây dấu; nền trống không thể mở thao tác tỉa; vết nhẹ không giả thành mảnh; Bích Tuyền chỉ chạm mô, vẫn có dụng cụ đá; chuột Shift chỉ tỉa trực tiếp trên cây.
 
-Ca chuyển tiếp của Black từ White V29 (b7c26ec):
-
-- **resume, pinch, quick**: bắt đầu rê trên thân, rê bằng ngón còn lại sau khi nhấc một ngón từ thu phóng hoặc trảm. Không chạm lại.
-- **blade, bladeGrip, bladeLive**: Trúc Liên 6787, quét ngang phiến trái thật. Tìm lại đúng mã chồi trên hai lưới. Đầu phiến chỉ còn trên mảnh rời, chân phiến vẫn thuộc cây. So sánh khi ngón đầu ở nền, ở đầu phiến và khi đồng hồ +1× đang tiến.
-- **noHit, tapMiss, heavyExact, heavyRelease**: vệt gió 3D không phải chứng cứ tổn thương. Thời gian đứng yên không chém mạnh. Thả trước khi Worker trả kết quả không làm mảnh dính tay.
-- **tests/organ-section.test.mjs** kiểm ba loài, mép kín, thể tích hai phần, nhận diện bên nắm, cuống, phát lại và chuyển pha. Thao tác trên chỉ nhằm kiểm thử tự động; chủ dự án nghiệm thu cảm giác bằng máy thật.
-
-Ca hồi quy WebGL từ Site thử V1: `orbitSlash` (Thiên Dung) và
-`orbitSlashMiss` (Trúc Liên). Ngón A đã đổi góc từ khoảng trống, vẫn giữ
-và còn rê khi B bắt đầu vuốt. Camera đứng nguyên trong vệt; nhấc B rồi
-rê A đúng từ tọa độ sau cùng. Nhát trúng sinh vết cục bộ; nhát hụt chỉ có
-lưỡi gió. Thả A không sinh chạm đo mật độ. Không đo tốc độ dựng hình.
-
-### Tái sử dụng vi vật chất cùng mốc
-
-`node --test tests/organ-section.test.mjs` và `node qa/local-leaf-worker.mjs`.
-
-Lần cắt thứ nhất xuyên kín một phiến lá/mang ở đúng mốc nguyên có thể dùng
-lát bất biến đã được Worker chấp nhận: lõi, hoa, phần còn lại của tán.
-Cây và mảnh vẫn đi qua bộ sinh hình chính thống, cùng world space, seed,
-mốc, bud, hàng rào kiểm, mặt cắt/cap, vật liệu, mô hình rơi, vết thương và
-lịch lưu. Chỉ cơ quan được tỉa sinh lại, chắp vào đúng phạm vi bộ đệm cũ,
-và cập nhật đoạn mạch của nó. Mẫu có lịch cũ, mốc khác, cắt thân/nhiều lần,
-hết ngân sách cache hay witness không trùng sẽ chạy đường dựng toàn mẫu.
-
-Cache giữ tối đa một snapshot Worker (25 MiB trần ước lượng, không giữ
-scene GPU cũ). Đối chứng chuyển đúng source ba loài qua hai Worker độc
-lập: một bên chấp nhận mốc chuẩn, một bên từ chối mốc rồi dựng toàn mẫu.
-So geometry/index/attributes/groups, chất liệu, thống kê, điểm dò và dư
-lịch mảnh. Log thời gian tô pô trong Worker không phải FPS hay iPhone.
-
-Đường nhanh CPU này vẫn chuyển đầy đủ bộ đệm tới renderer. Chưa phải cổng
-D của thiên địa đa cấp; bước sau là bản vá theo cơ quan hoặc vùng có
-revision, checksum, journal và đường quay về dựng đầy đủ.
+Không đo tốc độ dựng hình. Mọi điểm tương tác lấy từ hình đang vẽ, thao tác gửi qua CDP rồi đọc lại vật chất, vết và mảnh trên chính cảnh.

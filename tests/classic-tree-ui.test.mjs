@@ -84,7 +84,7 @@ test('Biến thể mới and URL change preserve all 24 prior old snapshots plus
   assert.deepEqual(protectedTrail.slice(0,25),[...historical,v7]);
 });
 
-test('Original tree records visible local wounds, and releases real tissue after a proven pull, repeated stroke or swift slash',()=>{
+test('Original tree records only local contact and releases tissue after a proven section or pull',()=>{
   const html=readFileSync('web/index.html','utf8'),app=readFileSync('web/app.js','utf8');
   assert.doesNotMatch(html,/id="bore"|id="treeTools"|data-operation="(?:matter|bore-through|crosscut)"/);
   assert.match(html,/id="edit"[^>]* hidden><span>Đục mẫu<\/span>/);
@@ -92,7 +92,9 @@ test('Original tree records visible local wounds, and releases real tissue after
   assert.match(app,/canScore:\(\)=>living\(book.id\)/);
   assert.match(app,/edit\.hidden=living\(book.id\)/);
   assert.match(app,/onTissue:touchTissue/);
-  assert.match(app,/trace\?\.finish\(\)/);
+  assert.match(app,/trace\.finish\(\)/);
+  assert.match(app,/tissuePressSection\(/);
+  assert.doesNotMatch(app,/onBlankAnchor|onOrbitAnchor/);
   assert.match(app,/if\(attempt\.outward\(latest\)\)requestScore\(attempt\)/);
   assert.match(app,/buildWoundEdit\(book.view,id,/);
   assert.doesNotMatch(app,/scoreWindow|startScoreWindow/);

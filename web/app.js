@@ -6,10 +6,10 @@ import {loadAdultFrame} from './adult-frame.js';
 import {beginTissueTouch} from './tissue-touch.js';
 import {SweptScore} from './swept-score.js';
 import {sectionFor,certifySection} from './organ-section.js';
-import {buildWoundEdit,forkWounds,repeatedStrikes,woundMarks} from './wounds.js';
+import {buildWoundEdit,forkWounds,woundMarks} from './wounds.js';
 import {encodeWound,resolveWoundFaces} from './wound-surface.js';
 import {certifyWoundRelease} from './score-release.js';
-import {SweepForce,WindSlash} from './wind-slash.js';
+import {isTissuePress,tissuePressSection} from './tissue-press.js';
 import {surfacePin,projectPin,scorePull} from './score-surface.js';
 import {prepareScoreRays} from './score-rays.js';
 import {scoreEdgeConnected,proveAdjacentScorePath} from './score-continuity.js';
@@ -21,7 +21,6 @@ import {phaseName,operationName,clockExtent} from './phases.js';
 import {RealmClock,rateFromPosition,DEFAULT_RATE_POSITION} from './realm-clock.js';
 import {Navigation} from './navigation.js';
 import {attachInput} from './input.js';
-import {pinchIsBlank} from './pinch-background.js';
 import {createRenderer,compose} from './studio.js';
 import {fragmentOptions,keepDetachedFraming} from './fragments.js';
 import {FragmentPresentationClock} from './fragment-clock.js';
@@ -45,7 +44,7 @@ const realmClock=new RealmClock({phase:firstPhase,now:performance.now()});
 let timelinePulse=0,timeRun,frameWait,clockEpoch=0,timeLocks=0,timeFault=false;
 let evaluatedPhase=firstPhase,drawnPhase=firstPhase,drawnScope=null;
 let pendingScore=null,tissueInputKind;
-const wind=new WindSlash(),fragmentClock=new FragmentPresentationClock();
+const fragmentClock=new FragmentPresentationClock();
 let oldPrograms=null;
 function finishProgramHandoff(){
   const release=oldPrograms;oldPrograms=null;release?.();
@@ -295,18 +294,17 @@ function refreshInteractionHint(){
   const touch=holdingTissue?tissueInputKind==='touch':coarse;
   const text=pendingScore?'Đang kiểm tra phần được nắm':
     holdingPiece?'Kéo lên để nhấc · Buông để rơi':
-    wind.active?'Vuốt nhanh để trảm mạnh · Giữ yên không tăng lực':
-    s?.wounds.resolved.some(w=>w.open&&w.hasSurface)?'Nắm phần bị rạch để kéo · Rạch lại nếu cần':
-    holdingTissue?(touch?'Giữ một ngón · Rạch bằng ngón kia':'Giữ Shift và kéo để rạch'):
+    s?.wounds.resolved.some(w=>w.open&&w.hasSurface)?'Nắm phần có vết tỉa rồi kéo nhẹ.':
+    holdingTissue?(touch?'Bấm ngọn mềm hoặc lướt sát mô bằng ngón kia':'Giữ Shift và kéo ngay trên mô'):
     canGrabFragment()?'Kéo mảnh đã rơi lên để nhấc.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
-      coarse?'Giữ một ngón · Rạch bằng ngón kia':'Shift + kéo để trảm · Rê để xoay':
+      coarse?'Chạm cây để nắm · Rê để xoay':'Chạm mô · Shift + kéo trên cây để tỉa':
     coarse?'Kéo để xoay · Đặt hai ngón cùng lúc rồi chụm để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
   if(hint.textContent!==text)hint.textContent=text;
 }
 function cancelPlacement(){
   pendingScore=null;
-  drawScore();clearTrail();
+  drawScore();requestDraw(0);
   adapter?.cancelGrab();
 }
 function sceneRay(x,y,source=s){
@@ -375,6 +373,8 @@ function touchDense(x,y){
   n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
   ui.classList.add('holding-tissue');
   dismissProbe();$('message').hidden=true;paintTime();
+  previewMove=()=>!!response?.compliant&&response.move(s.camera.getWorldDirection(world).multiplyScalar(response.reach*.045));
+  requestDraw(0);
   return {
     refresh(){
       response?.restore();
@@ -409,19 +409,11 @@ function drawScore(line){
   $('scoreMaterialMask').setAttribute('d',mask);
   overlay.querySelector('polyline').setAttribute('points',points.map(p=>p.join(',')).join(' '));
 }
-function clearTrail(fade=false){
-  if(fade){wind.release(performance.now());requestDraw(330);}
-  else {wind.clear();requestDraw(0);}
-}
 function onCanvas([x,y]){
   const box=cv.getBoundingClientRect();
   if(!(x>=box.left&&x<box.left+box.width&&y>=box.top&&y<box.top+box.height))return false;
   const top=document.elementFromPoint?.(x,y);
   return !top||top===cv;
-}
-function isBlankTouch(x,y){
-  return !!s&&!document.hidden&&!panel.open&&!n.flight&&drawnScope===phaseScope()&&
-    drawnPhase===evaluatedPhase&&onCanvas([x,y])&&sceneRay(x,y)&&pinchIsBlank(ray,s);
 }
 function contactPin(id,screen,response,owner,previous,cached,allowAir=false,source=s){
   if(!onCanvas(screen))return null;
@@ -615,21 +607,33 @@ function sameWoundSurface(pin,hit){
   return ids.filter(i=>face.includes(i)).length>=2&&
     hit.point.distanceTo(new Vector3().fromArray(pin.point))<=Math.max(1e-8,longest*1e-5);
 }
-function touchLiving(x,y,kind,anchor){
-  const neutral=anchor==='blank'||anchor==='orbit';
+function touchLiving(x,y,kind,mouseEdge=false){
   if(!s||!n||!living(book.id)||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||pendingScore||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
-  if(neutral&&(!book.canPrune||realmClock.rate<0||s.fragments.active.length))return null;
-  // Orbit has already won this pointer. It is a neutral anchor, not a
-  // new hold merely because the camera moved tissue under that finger.
-  let hit=anchor==='orbit'?false:organicHit(x,y,null,neutral),response=neutral?null:touchHandle(hit);
-  if(neutral?hit!==false:!response)return null;
+  let contact=[x,y],hit=organicHit(x,y,null,mouseEdge);
+  if(mouseEdge&&hit===false){
+    // A mouse click at the silhouette can miss sub-pixel skin. Resolve a
+    // real nearby visible witness, then require the stroke itself to
+    // enter that SAME owner within its first local samples.
+    const rect=cv.getBoundingClientRect(),rays=prepareScoreRays(s.camera,rect,contact,[s.model,s.fragments.layer],5);
+    for(const radius of [1.6,3.2]){
+      for(let k=0;k<8;k++){
+        const θ=k*Math.PI/4,p=[x+Math.cos(θ)*radius,y+Math.sin(θ)*radius];
+        if(!onCanvas(p))continue;
+        const near=organicHit(...p,rays);
+        if(near){contact=p;hit=near;break;}
+      }
+      if(hit)break;
+    }
+  }
+  let response=touchHandle(hit);
+  if(!response)return null;
   const id=book.id,scope=phaseScope(),viewMode=mode;
-  const initialGrip=neutral?null:{screen:[x,y],target:tissueTarget(id,hit,response,s.radius),response};
-  const plane=neutral?null:new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
-  const world=new Vector3();let force;
-  let latest=[x,y],trace,attempt,ticket,carry,dual=false,handedOff=false,live=true,tipGrip;
+  const initialGrip={screen:contact,target:tissueTarget(id,hit,response,s.radius),response};
+  const plane=new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
+  const world=new Vector3();
+  let latest=[x,y],trace,attempt,ticket,carry,dual=false,handedOff=false,live=true,tipGrip,press;
   const valid=()=>!!s&&!document.hidden&&phaseScope()===scope&&mode===viewMode&&
     book.canPrune&&realmClock.rate>=0&&!panel.open&&!n.flight&&!s.fragments.active.length;
   const tracking=()=>live&&valid();
@@ -643,10 +647,20 @@ function touchLiving(x,y,kind,anchor){
   holdingTissue=true;tissueInputKind=kind;
   n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
   ui.classList.add('holding-tissue');dismissProbe();$('message').hidden=true;paintTime();
+  previewMove=()=>!!response?.compliant&&response.move(s.camera.getWorldDirection(world).multiplyScalar(response.reach*.045));
+  requestDraw(0);
   const restore=()=>{
     previewMove=null;
     if(response?.restore()){renderer.shadowMap.needsUpdate=true;s?.wounds.deform();}
   };
+  function refreshGrip(){
+    restore();
+    // A previous contact may have flexed or moved across a growth date.
+    // Never replace it with another tissue under the same screen pixel.
+    const fresh=organicHit(...initialGrip.screen);
+    hit=sameTissueTarget(initialGrip.target,tissueTarget(id,fresh,initialGrip.response,s.radius))?fresh:null;
+    response=hit&&touchHandle(hit);
+  }
   function remember(wound,hits=1,failed=false){
     if(!valid())return false;
     const at=Math.floor(currentTime());
@@ -656,7 +670,7 @@ function touchLiving(x,y,kind,anchor){
     updateWounds();paintTime();requestDraw(0);wakeTime();
     const open=s.wounds.resolved.find(w=>w.id===applied.key);
     const attach=live&&!handedOff?initialGrip:null;
-    if(attach)preparePull(nearestPull(attach,applied.key),attach,[...latest]);
+    if(attach?.target)preparePull(nearestPull(attach,applied.key),attach,[...latest]);
     const word=failed?'Vết rạch sâu hơn nhưng mô vẫn còn bám.':
       open?.hits>1?'Đã rạch sâu thêm tại vết cũ.':'Đã tạo vết nhẹ. Nắm phần muốn tách rồi kéo.';
     toast(word+(applied.discarded?' Hoàn tác khôi phục nhánh diễn hóa cũ.':'')+
@@ -745,34 +759,30 @@ function touchLiving(x,y,kind,anchor){
       paintTime();wakeTime();
     });
   }
-  function finishStroke(heavy){
-    const sweep=trace&&{raw:trace.raw,sample:trace.sample,segmentCuts:trace.segmentCuts};
-    const result=trace?.finish();trace=null;
-    drawScore();clearTrail(true);
+  function finishStroke(squeezed){
+    const sweep={raw:trace.raw,sample:trace.sample,segmentCuts:trace.segmentCuts};
+    const result=squeezed?.selection??trace.selection;
+    trace.finish();trace=null;press=null;
+    drawScore();requestDraw(0);
     if(!result||!tracking())return false;
     const recorded=encodeWound(result,s.radius);
     if(!recorded)return false;
-    const site=sectionFor(result,sweep.sample.camera(),cv.getBoundingClientRect(),sweep);
+    const site=squeezed?.section??sectionFor(result,sweep.sample.camera(),cv.getBoundingClientRect(),sweep);
     if(site)recorded.sectionV1=site;
     const prior=hitsOpenWound(result,recorded.width);
-    const existing=site&&!prior?.trace.sectionV1?null:prior;
-    const wound={trace:existing?.trace??recorded,existing:existing?.id};
-    if(heavy||existing?.hits>=repeatedStrikes-1)
-      requestScore({wound,grip:dual?initialGrip:null});
+    // Only the new actual closed cross-section can cut on release.
+    // A surface mark can heal or be pulled later, not cleave from speed.
+    const same=prior&&(!site||JSON.stringify(site)===JSON.stringify(prior.trace.sectionV1))?prior:null;
+    const wound={trace:site?recorded:same?.trace??recorded,existing:same?.id};
+    if(site)requestScore({wound,grip:initialGrip});
     else remember(wound);
     return true;
   }
   return {
     refresh(){
       if(carry){carry.refresh();return;}
-      if(neutral||!initialGrip||!live||ticket||handedOff)return;
-      response?.restore();
-      // The same material face may move as the canopy grows. Do not
-      // transfer bending to a newly visible, unrelated leaf under it.
-      const fresh=organicHit(...initialGrip.screen);
-      hit=sameTissueTarget(initialGrip.target,tissueTarget(id,fresh,initialGrip.response,s.radius))?fresh:null;
-      response=hit&&touchHandle(hit);
-      if(trace)drawScore(trace.selection?.line);
+      if(!live||ticket||handedOff||trace)return;
+      refreshGrip();
     },
     regripScore(a,b){
       if(handedOff||ticket||!tracking())return null;
@@ -795,38 +805,58 @@ function touchLiving(x,y,kind,anchor){
       attempt=tipGrip;tipGrip=null;handedOff=true;latest=[a,b];
       return true;
     },
-    startScore(a,b,isDual,stamp){
-      if(!tracking()||ticket||trace||carry||handedOff)return false;
+    startScore(a,b,isDual,anchor){
+      if(!tracking()||!initialGrip.target||ticket||trace||carry||handedOff)return false;
       restore();attempt=null;dual=isDual;
-      if(isDual)n.holdRenderedOrbit();
-      else tipGrip=null;
-      const sample=scoreSampler(id,{reach:0});
-      trace=new SweptScore([a,b],sample,{
-        kind,segmentCuts:sample.cuts,maxSpan:Math.hypot(cv.clientWidth,cv.clientHeight)
-      });
-      force=new SweepForce([a,b],stamp,cv.getBoundingClientRect());wind.clear();
+      n.holdRenderedOrbit();
+      if(!dual)tipGrip=null;
+      const start=[a,b],raw=scoreSampler(id,{reach:0});
+      const first=raw(start);
+      // The tip must touch the specimen, or begin just off a visible edge.
+      // It cannot line up a hit from a remote point in empty space.
+      if(!first?.target&&!first?.air)return false;
+      let owner=first?.target?first.owner:!dual?ownerOf(initialGrip.target):null,entered=!!first?.target;
+      const local=(xy,_,prev)=>{
+        if(!entered&&screenGap(xy,start)>7)return null;
+        const pin=raw(xy,undefined,prev);
+        if(pin?.target){
+          if(owner&&pin.owner!==owner)return null;
+          owner=pin.owner;entered=true;
+        }
+        return pin;
+      };
+      local.camera=raw.camera;local.cuts=raw.cuts;
+      trace=new SweptScore(start,local,{kind,segmentCuts:raw.cuts,maxSpan:138});
+      press=isDual&&first?.target&&first.owner===ownerOf(initialGrip.target)?
+        {anchor,start,first,raw}:null;
       return true;
     },
     scoreMiss(reason){
-      if(reason==='path')toast('Nét rạch bị gián đoạn. Thử vuốt qua vùng mô cần rạch.');
+      if(reason==='path')toast('Thử tỉa bằng một động tác ngắn trên mô đang thấy.');
     },
-    scoreMove(a,b,stamp){
+    scoreMove(a,b){
       if(ticket)return true;
       if(!trace||!tracking())return false;
-      const ok=trace.move([a,b]),selected=trace.selection;
-      const energy=force.advance([a,b],stamp,selected);
-      wind.draw(s,cv.getBoundingClientRect(),trace.raw,selected,energy);
-      drawScore(selected?.line);requestDraw(0);
-      refreshInteractionHint();
+      const tip=[a,b];
+      if(screenGap(tip,trace.raw[0])>138)return false;
+      const ok=trace.move(tip);
+      drawScore(trace.selection?.line);requestDraw(0);
       return ok;
     },
     endScore(normal,endpoint,pullOrigin){
       tipGrip=null;
       if(!trace)return;
-      if(!normal){trace.cancel();trace=null;drawScore();clearTrail();paintTime();return;}
+      if(!normal){trace.cancel();trace=null;press=null;refreshGrip();drawScore();requestDraw(0);paintTime();return;}
       if(endpoint&&screenGap(endpoint,trace.pointer)<=2&&trace.canLock)trace.move(endpoint);
       if(!dual)latest=pullOrigin??endpoint??trace.pointer;
-      const done=finishStroke(force.heavy);
+      let squeeze;
+      if(press&&isTissuePress(press.anchor,press.start,pullOrigin,trace.pointer)){
+        const pin=press.raw(trace.pointer);
+        if(pin?.owner===press.first.owner&&pin?.object===press.first.object)
+          squeeze=tissuePressSection({pin,sample:press.raw,camera:press.raw.camera(),rect:cv.getBoundingClientRect(),radius:s.radius});
+      }
+      const done=finishStroke(squeeze);
+      if(!ticket)refreshGrip();
       if(!done)paintTime();
     },
     move(a,b){
@@ -838,7 +868,7 @@ function touchLiving(x,y,kind,anchor){
         if(attempt.outward(latest))requestScore(attempt);
         return;
       }
-      if(neutral||handedOff)return;
+      if(handedOff||!hit)return;
       previewMove=()=>response&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
@@ -853,7 +883,7 @@ function touchLiving(x,y,kind,anchor){
       // Lift removes the catch witness, not a deliberate heavy/repeated
       // release already authorized. An explicit cancellation still aborts.
       if(!normal&&ticket&&pendingScore===ticket)pendingScore=null;
-      if(trace){trace.cancel();trace=null;drawScore();clearTrail();}
+      if(trace){trace.cancel();trace=null;press=null;drawScore();}
       holdingTissue=false;ui.classList.remove('holding-tissue');restore();
       requestDraw(0);paintTime();wakeTime();
     },
@@ -978,7 +1008,6 @@ function draw(ms){
   raf=0;if(!s||document.hidden)return;
   const dt=lastFrame===null?1/60:Math.min(.065,Math.max(.00001,(ms-lastFrame)*.001));
   lastFrame=ms;
-  let fading=false;
   try{
     const start=performance.now();
     if(!adapter.grabbing())adapter.update(dt);
@@ -996,7 +1025,6 @@ function draw(ms){
       }
     }
     const before=performance.now();
-    fading=wind.step(s,ms,matchMedia('(prefers-reduced-motion: reduce)').matches);
     try{renderer.render(s.scene,s.camera);}
     finally{finishProgramHandoff();}
     rec.tick(ms,before-start,performance.now()-before);
@@ -1011,11 +1039,9 @@ function draw(ms){
   }
   // No re-rendering still samples while idle. Explicit profiling locks the
   // display loop on; the log records only the contiguous active interval.
-  // Effects can request more frames, but never two callbacks for one
-  // display opportunity. Starting a second chain makes a fading slash
-  // repeatedly submit the complete scene with the same rAF timestamp.
+  // An interaction may already have scheduled the next frame.
   if(!raf){
-    if(fading||rec.active||n.flight||n.auto||s.fragments.active.length||ms<animateUntil||
+    if(rec.active||n.flight||n.auto||s.fragments.active.length||ms<animateUntil||
        (!adapter.grabbing()&&adapter.active?.()))raf=requestAnimationFrame(draw);
     else {lastFrame=null;rec.pause();}
   }
@@ -1110,7 +1136,6 @@ async function rebuild(id,q,kind='choose',preserve=false,guard,ticket){
     s.setMode(mode,cut);updateWounds(raw);
     if(preview)adapter.refresh();
     renderer.shadowMap.needsUpdate=true;
-    if(wind.mesh.visible)s.scene.add(wind.mesh);
     retireStage(prior);
     candidate?.settle?.(true);
     candidate=null;
@@ -1354,9 +1379,7 @@ function install(){
   });
   adapter=attachInput(cv,{
     navigation:()=>n,onTap:tap,onShortcut:shortcut,onGrab:grabFragment,onTissue:touchTissue,
-    canScore:()=>living(book.id),isBlankAt:isBlankTouch,
-    onBlankAnchor:(x,y,kind='touch')=>touchLiving(x,y,kind,'blank'),
-    onOrbitAnchor:(x,y)=>touchLiving(x,y,'touch','orbit'),
+    canScore:()=>living(book.id),onMouseEdge:(x,y,kind)=>touchLiving(x,y,kind,true),
     onInteraction:()=>{
       dismissProbe();if(n){n.auto=false;pressed($('turn'),false);}
       requestDraw(950);
