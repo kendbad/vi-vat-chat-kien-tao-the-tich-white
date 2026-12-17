@@ -7,10 +7,11 @@ const interpolate=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];
 const saved=p=>Object.freeze({...p,screen:Object.freeze([...p.screen])});
 
 export class SweptScore {
-  constructor(start,sample,{kind='mouse',segmentCuts}={}){
+  constructor(start,sample,{kind='mouse',segmentCuts,maxSpan=320}={}){
     this.raw=finite(start)?[[...start]]:[];
     this.sample=typeof sample==='function'?sample:null;
     this.segmentCuts=segmentCuts;
+    this.maxSpan=Number.isFinite(maxSpan)?Math.max(320,maxSpan):320;
     this.threshold=kind==='touch'?9:7;
     this.line=[];this.selected=null;this.best=null;this.bestArc=0;this.visits=0;this.arc=0;this.maxTravel=0;
     this.active=!!this.raw.length&&!!this.sample;
@@ -56,7 +57,7 @@ export class SweptScore {
     if(!span)return true;
     // Limit work on unusually long/broken input, not the number of
     // strokes or wounds during the life of a sample.
-    if(this.raw.length===MAX_MOVES||span>320)return this.cancel();
+    if(this.raw.length===MAX_MOVES||span>this.maxSpan)return this.cancel();
     this.raw.push(to);
     this.maxTravel=Math.max(this.maxTravel,distance(this.raw[0],to));
     if(this.selected||this.visits>=MAX_VISITS)return true;

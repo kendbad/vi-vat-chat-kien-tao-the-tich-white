@@ -43,6 +43,7 @@ function sameAxis(a,b){
   for(let i=0;i<=a.last;i++)if(a.r[i]!==b.r[i]||!sameVec(a.p[i],b.p[i]))return false
   for(let i=0;i<a.organs.length;i++){
     const u=a.organs[i],v=b.organs[i]
+    if(u.sections?.some(({elapsed},i)=>Math.min(14,elapsed)!==Math.min(14,v.sections?.[i]?.elapsed)))return false
     for(const k of ['type','i','a','len','w','turn','phase','age','side'])
       if(u[k]!==v[k])return false
   }
@@ -65,7 +66,7 @@ export function livingEvolutionForecast(id,opts={}){
   const edits=livingJournal(id,opts.edits).filter(e=>e&&[e.x,e.y,e.z,e.r].every(Number.isFinite)&&e.r>0)
   const epoch=adultEpoch(opts.adultStart),adultEnd=boundedAdultEnd(opts.finiteAdultEnd,epoch)
   const key=JSON.stringify([id,opts.seed??1731,opts.moisture,opts.wind,opts.treeBehavior,epoch,adultEnd,
-    edits.map(e=>[e.at,e.bud,e.tool,e.x,e.y,e.z,e.r])])
+    edits.map(e=>[e.at,e.bud,e.tool,e.x,e.y,e.z,e.r,e.sectionV1])])
   const found=datesEnd.get(key)
   if(found!==undefined)return found
   const proof=Math.max(upperProofTick(id,opts,edits),epoch??0,adultEnd??0)
@@ -90,6 +91,7 @@ export function livingEvolutionForecast(id,opts={}){
     if(a.regrowthEndsAt&&(!(a.lateralRenewal||a.inducedStalk)||verifiedDonor(a)))
       due=Math.max(due,Math.min(a.regrowthEndsAt,halt??Infinity))
     if(a.replacement)due=Math.max(due,Math.min(a.replacement.phase+TREE_REGENERATION_SPAN,halt??Infinity))
+    for(const o of a.organs)if(o.sections?.length)due=Math.max(due,lastEdit+14)
     for(const o of a.organs)if(o.endsAt&&(!o.induced||verifiedDonor(a)))due=Math.max(due,o.endsAt)
     a.children.forEach(visit)
   }

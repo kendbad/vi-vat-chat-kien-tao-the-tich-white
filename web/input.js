@@ -2,7 +2,7 @@
 // A held specimen and the transient cutting tip can be different pointers.
 const scoreReleaseSlop=2, coDownMs=48;
 export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,onBlankAnchor,canScore=()=>true,isBlankAt=()=>false}){
-  const pointers=new Map(),keys=new Set(),parked=new Set(),releases=[];
+  const pointers=new Map(),keys=new Set(),parked=new Map(),releases=[];
   const pads={move:[0,0],look:[0,0]};
   let gesture=null,freeTrial=null,pairConsumed=false,grab=null,parkedFinish=null,lastTap=0,lastX=0,lastY=0;
   function tapAt(x,y,t,callback=onTap){
@@ -44,7 +44,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   }
   const clear=()=>{
     cancelGrab();
-    const anchors=[...parked];parked.clear();releaseParkedScore(false);
+    const anchors=[...parked.keys()];parked.clear();releaseParkedScore(false);
     for(const id of anchors)releaseCapture(id);
     const free=[...pointers.keys()];pointers.clear();
     for(const id of free)releaseCapture(id);
@@ -58,6 +58,17 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     const [a,b]=[...pointers.values()];
     return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)};
   };
+  function orbit(dx,dy){
+    const n=navigation();if(!n||!dx&&!dy)return;
+    const unit=canvas.clientHeight||1;
+    n.rotate(dx/unit,dy/unit);onInteraction();
+  }
+  // A surviving finger is still captured. Resume from its latest screen
+  // position, never from the initial pinch centre or former cut endpoint.
+  function survivor(tip){
+    pointers.set(tip.id,{x:tip.x,y:tip.y,t:tip.at,d:99,pan:false,touch:true});
+    freeTrial=gesture=null;pairConsumed=false;onInteraction();
+  }
   function movePair(n,prior,next){
     const unit=canvas.clientHeight||1;
     n.pan((next.x-prior.x)/unit,(next.y-prior.y)/unit);
@@ -73,7 +84,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   }
   function traceSamples(current,samples){
     for(const p of samples){
-      if(current.handles.scoreMove?.(p.clientX,p.clientY)===false){
+      if(current.handles.scoreMove?.(p.clientX,p.clientY,p.timeStamp)===false){
         endScore(current,false);
         if(current.second)current.handles.scoreMiss?.('path');
         return;
@@ -82,7 +93,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   }
   function startSecondScore(current,second,samples=[]){
     if(!current.enhanced)return;
-    if(current.handles.startScore?.(second.sx,second.sy,true)===true){
+    if(current.handles.startScore?.(second.sx,second.sy,true,second.at)===true){
       current.score=second.id;current.paired=true;traceSamples(current,samples);
     }else current.handles.scoreMiss?.('target');
   }
@@ -93,7 +104,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
         const last=trial.samples.at(-1)??{clientX:second.sx,clientY:second.sy};
         if(last.clientX===p.clientX&&last.clientY===p.clientY)continue;
         if(trial.samples.length>=32){trial.overflow=true;break;}
-        trial.samples.push({clientX:p.clientX,clientY:p.clientY});
+        trial.samples.push({clientX:p.clientX,clientY:p.clientY,timeStamp:p.timeStamp});
       }
       if(Math.hypot(second.x-trial.bx,second.y-trial.by)>=1){
         trial.bMoves++;trial.bx=second.x;trial.by=second.y;
@@ -149,7 +160,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       const regrip=current.enhanced&&!coDown&&current.handles.regripScore?.(second.x,second.y);
       if(regrip==='ready'){
         // Only the finger on the scored part can pull, carry and drop it.
-        parked.add(current.id);
+        parked.set(current.id,{x:current.x,y:current.y});
         Object.assign(current,second,{started:false,paired:true});
         canvas.setPointerCapture(second.id);return;
       }
@@ -175,7 +186,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       if(handles){
         e.preventDefault();
         grab=newGrab(e.pointerId,e.pointerType,e.clientX,e.clientY,e.timeStamp,handles,enhanced,!!loose);
-        if(enhanced&&!loose&&e.pointerType!=='touch'&&e.shiftKey&&handles.startScore?.(grab.x,grab.y,false)===true)
+        if(enhanced&&!loose&&e.pointerType!=='touch'&&e.shiftKey&&handles.startScore?.(grab.x,grab.y,false,e.timeStamp)===true)
           grab.score=grab.id;
         canvas.setPointerCapture(e.pointerId);if(loose||!handles.tap)lastTap=0;return;
       }
@@ -197,10 +208,15 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     onInteraction();
   });
   canvas.addEventListener('pointermove',e=>{
+    const anchor=parked.get(e.pointerId);
+    if(anchor){
+      if(!grab)orbit(e.clientX-anchor.x,e.clientY-anchor.y);
+      anchor.x=e.clientX;anchor.y=e.clientY;return;
+    }
     if(grab){
       const current=grab,primary=e.pointerId===current.id,second=current.second;
       if(!primary&&e.pointerId!==second?.id)return;
-      const part=primary?current:second;
+      const part=primary?current:second,dx=e.clientX-part.x,dy=e.clientY-part.y;
       part.x=e.clientX;part.y=e.clientY;
       if(second?.trial){choosePair(current,e,primary);return;}
       if(primary){
@@ -217,12 +233,16 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
           // An outward pull is now real. The former anchor remains down
           // but cannot move the piece held by the newly captured finger.
           endScore(current,false);
-          parked.add(current.id);
+          parked.set(current.id,{x:current.x,y:current.y});
           Object.assign(current,second,{started:true,paired:true,second:null});
           current.handles.move(current.x,current.y);
         }
-      }else if(primary&&(current.started||current.paired)){
+      }else if(primary&&(current.started||current.paired||current.resuming)){
         current.handles.move(current.x,current.y);
+        // A live surface can flex AND orbit. Only an actual loose piece
+        // or deliberate pull owns the drag; a contact alone never does.
+        if(!current.loose&&!current.second&&!parked.size&&current.handles.allowOrbit?.()&&
+           !current.handles.carrying?.()&&!current.handles.scoreTaken?.())orbit(dx,dy);
       }
       return;
     }
@@ -265,6 +285,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
           startSecondScore(current,second,samples);
         }
         current.second=null;
+        current.resuming=true;
         endScore(current,normal,[e.clientX,e.clientY]);
         releaseCapture(e.pointerId);return;
       }
@@ -276,11 +297,15 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
         if(current.score===current.id)endScore(current,scoreRelease(e,current),[e.clientX,e.clientY]);
         else if(current.second)endScore(current,false); // Only lift of the scoring finger locks its line.
       }
-      finishGrab(reason==='drag',e.clientX,e.clientY,reason,e.timeStamp);return;
+      const other=reason!=='cancel'&&current.second;
+      if(other)current.second=null;
+      finishGrab(reason==='drag',e.clientX,e.clientY,reason,e.timeStamp);
+      if(other)survivor(other);
+      return;
     }
     const p=pointers.get(e.pointerId);if(!p)return;
     pointers.delete(e.pointerId);gesture=null;freeTrial=null;releaseCapture(e.pointerId);
-    if(!pointers.size)pairConsumed=false;
+    pairConsumed=false;
     if(!p.pan&&e.type==='pointerup'&&p.d<7&&e.timeStamp-p.t<470)
       tapAt(p.x,p.y,e.timeStamp);
   };
@@ -344,6 +369,6 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       if(side||up)n.pan(-side*dt*.4,up*dt*.4);
     }
   }
-  return {update,clear,cancelGrab,grabbing:()=>!!grab,active:()=>!!grab||pointers.size>0||keys.size>0};
+  return {update,clear,cancelGrab,refresh:()=>grab?.handles.refresh?.(),grabbing:()=>!!grab,active:()=>!!grab||pointers.size>0||keys.size>0};
 }
 

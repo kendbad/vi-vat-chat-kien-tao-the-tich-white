@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attachInput} from '../web/input.js';
 
-function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true,regripScore,takeRegrip,watchHold=false}={}){
+function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,orbitable=false,validMove=()=>true,regripScore,takeRegrip,watchHold=false}={}){
   const calls=[],capture=new Set(),pans=[];
   globalThis.window=new EventTarget();
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null,querySelectorAll:()=>[]});
@@ -12,6 +12,7 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
   let taken=false,carrying=false;
   const nav={zoom:()=>calls.push('pinch'),pan:(...p)=>pans.push(p),rotate:()=>calls.push('orbit'),stop(){}};
   const handles={
+    allowOrbit:()=>orbitable,
     move:(x,y)=>calls.push(['move',x,y]),
     finish:(ok,x,y,why,held)=>{calls.push(['finish',ok,x,y,why]);if(watchHold)calls.push(['held',held]);},
     startScore:(x,y,dual)=>{calls.push(['score',x,y,dual]);return !dual||secondary;},
@@ -366,7 +367,7 @@ test('simultaneous blank contacts need opposing pinch motion, not one moving fin
     a.pointer('pointerup',{kind,id:2,x:181+spread*12,at:185});
     a.pointer('pointermove',{kind,id:1,x:89,at:195});
     a.pointer('pointerup',{kind,id:1,x:89,at:201});
-    assert.equal(a.capture.size,0);assert.deepEqual(a.calls,['pinch']);
+    assert.equal(a.capture.size,0);assert.deepEqual(a.calls,['pinch','orbit']);
   }
 });
 
@@ -467,4 +468,32 @@ test('a near-simultaneous pinch takes no wound regrip candidate even over scored
   assert.equal(picks,0);
   assert(a.calls.includes('pinch'));
   assert(!a.calls.some(v=>v[0]==='score'));
+});
+
+
+test('attached touch still flexes and orbits; only an actual carried piece suppresses orbit',()=>{
+  const a=fixture({orbitable:true}),kind='touch';
+  a.pointer('pointerdown',{kind});a.pointer('pointermove',{kind,x:166});
+  assert.deepEqual(a.calls,[['move',166,400],'orbit']);
+  a.commit();a.pointer('pointermove',{kind,x:177});a.pointer('pointerup',{kind,x:177});
+  assert.deepEqual(a.calls.slice(-2),[['move',177,400],['finish',true,177,400,'drag']]);
+});
+
+test('either remaining finger orbits after a slash, blank anchor, tissue pinch, or empty pinch',()=>{
+  const kind='touch';
+  for(const tissue of [false,true])for(const zoom of [false,true])for(const survivor of [1,2]){
+    const a=fixture({tissue,orbitable:true});
+    a.pointer('pointerdown',{kind,id:1,x:110,at:0});
+    a.pointer('pointerdown',{kind,id:2,x:200,at:zoom?20:180});
+    a.pointer('pointermove',{kind,id:2,x:217,at:200});
+    a.pointer('pointermove',{kind,id:1,x:105,at:215});
+    assert.equal(a.calls.includes('pinch'),zoom);
+    assert(!a.calls.includes('orbit'));
+    a.pointer('pointerup',{kind,id:3-survivor,x:survivor===1?217:105,at:221});
+    a.pointer('pointermove',{kind,id:survivor,x:survivor===1?107:219,at:223});
+    assert.equal(a.calls.at(-1),'orbit',JSON.stringify({tissue,zoom,survivor}));
+    a.pointer('pointerup',{kind,id:survivor,x:survivor===1?107:219,at:226});
+    assert.equal(a.capture.size,0);assert(!a.adapter.active());
+    if(!zoom&&survivor===2)assert(!a.calls.some(v=>v[0]==='end'&&v[1]));
+  }
 });

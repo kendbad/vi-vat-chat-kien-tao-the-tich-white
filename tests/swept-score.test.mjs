@@ -33,3 +33,9 @@ test('an unknown proof interval cannot bridge depth and does not disallow a late
   const s=new SweptScore(xy(0),ray,{kind:'touch',segmentCuts:cuts});
   s.move(xy(34));assert.ok(s.finish().line.every(p=>p.screen[0]>=12));
 });
+
+test('one fast coalesced packet across the visible viewport is a real stroke, not a broken pointer',()=>{
+  const s=new SweptScore(xy(2),p=>p[0]>=435&&p[0]<450?pin(p):null,{kind:'touch',maxSpan:730});
+  assert.ok(s.move(xy(704)));
+  assert.equal(s.finish().end.owner,'wood');
+});

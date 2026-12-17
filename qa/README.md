@@ -49,3 +49,11 @@ nắm lại sau hơn 3 giây, cắt sâu hoặc lặp đúng vết, giữ đúng
 thả ngón trước khi Worker trả, Diễn hóa khép vết mà không mất sẹo, tải lại và
 Hoàn tác, chuột Shift, thu phóng và loại trừ Bích Tuyền. Không thay bộ giải
 mảnh khi kiểm. Đây không phải xác nhận Safari hoặc hiệu năng iPhone thật.
+
+
+Ca chuyển tiếp của Black từ White V29 (b7c26ec):
+
+- **resume, pinch, quick**: bắt đầu rê trên thân, rê bằng ngón còn lại sau khi nhấc một ngón từ thu phóng hoặc trảm. Không chạm lại.
+- **blade, bladeGrip, bladeLive**: Trúc Liên 6787, quét ngang phiến trái thật. Tìm lại đúng mã chồi trên hai lưới. Đầu phiến chỉ còn trên mảnh rời, chân phiến vẫn thuộc cây. So sánh khi ngón đầu ở nền, ở đầu phiến và khi đồng hồ +1× đang tiến.
+- **noHit, tapMiss, heavyExact, heavyRelease**: vệt gió 3D không phải chứng cứ tổn thương. Thời gian đứng yên không chém mạnh. Thả trước khi Worker trả kết quả không làm mảnh dính tay.
+- **tests/organ-section.test.mjs** kiểm ba loài, mép kín, thể tích hai phần, nhận diện bên nắm, cuống, phát lại và chuyển pha. Thao tác trên chỉ nhằm kiểm thử tự động; chủ dự án nghiệm thu cảm giác bằng máy thật.

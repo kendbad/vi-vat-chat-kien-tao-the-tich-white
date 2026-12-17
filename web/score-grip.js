@@ -1,7 +1,7 @@
 // A two-hand score carries the first hand's original authored surface,
 // not whichever loose-looking leaf happens to appear after the edit.
 // This helper does not edit, animate, or alter the retained and loose meshes.
-import {Matrix4,Ray,Raycaster,Vector3} from './vendor/three.module.js';
+import {Matrix4,Ray,Raycaster,Vector3,Triangle} from './vendor/three.module.js';
 import {validBud,validPhase} from './edits.js';
 import {denseOrganAtHit} from './dense-target.js';
 
@@ -67,7 +67,7 @@ function scores(piece,grip,at,editIndex){
   return family===grip.id&&/^\d+$/.test(seed)&&stamp===String(at)&&ordinal===String(editIndex)&&lineage.length>0&&
     (family!=='dense'||lineage.join(':')===grip.organ);
 }
-function proves(h,grip,expected,point,N,toleranceSq){
+function proves(h,grip,expected,point,N,toleranceSq,clipped){
   if(grip.id!=='dense'&&h.object.name!==grip.material)return false;
   // Living detached skin uses group zero; group one is the new section.
   // A freshly manufactured cap cannot be the original held material.
@@ -84,15 +84,20 @@ function proves(h,grip,expected,point,N,toleranceSq){
       return p.distanceToSquared(candidate.vertices[k])<=toleranceSq&&(!grip.labels||bud?.getX(candidate.ids[k])===grip.labels[i]);
     }))return true;
   }
-  return false;
+  // A clipped original triangle can still carry the exact point held by
+  // the user, but only if ALL new vertices are in that same source patch.
+  if(!clipped||!grip.labels||!grip.labels.every(i=>i===grip.labels[0])||
+     !candidate.ids.every(i=>bud?.getX(i)===grip.labels[0]))return false;
+  const patch=new Triangle(...expected);
+  return candidate.vertices.every(v=>patch.closestPointToPoint(v,new Vector3()).distanceToSquared(v)<=toleranceSq);
 }
-export function matchScoreGrip(grip,result,{editIndex,at}={}){
+export function matchScoreGrip(grip,result,{editIndex,at,clipped=false}={}){
   if(!grip||!Number.isSafeInteger(editIndex)||editIndex<0||!validPhase(at)||!result?.object?.isObject3D||
      !Array.isArray(result.detached))return null;
   const wanted=result.detached.filter(p=>scores(p,grip,at,editIndex));
   if(!wanted.length)return null;
   const V=p=>new Vector3().fromArray(p);
-  const eps=grip.epsilon*4;
+  const eps=Math.max(grip.epsilon*4,clipped?Math.max(1,...grip.point.map(Math.abs))*2e-7:0);
   const ray=new Raycaster(V(grip.origin),V(grip.direction),0,grip.distance+eps);
   const point=V(grip.point),normal=V(grip.normal),expected=grip.face.map(V);
   let selected=null,nearest=Infinity;
@@ -102,7 +107,7 @@ export function matchScoreGrip(grip,result,{editIndex,at}={}){
     for(const h of ray.intersectObject(p.object,true)){
       if(!physical(h))continue;
       nearest=Math.min(nearest,h.distance);
-      if(Math.abs(h.distance-grip.distance)<=eps&&proves(h,grip,expected,point,normal,eps*eps))verified=true;
+      if(Math.abs(h.distance-grip.distance)<=eps&&proves(h,grip,expected,point,normal,eps*eps,clipped))verified=true;
     }
     if(verified){
       if(selected)return null; // A tie cannot be resolved by size or order.

@@ -1,3 +1,4 @@
+import {cleanSection} from './organ-section.js';
 import {catalogue,find,living} from './catalog.js';
 import {validBud,validPhase,firstPhase,legacyViewEnd,agePhase,treeTool,eventLimit,initialAge} from './edits.js';
 import {normalizePlacements,nextPlacement} from './placements.js';
@@ -67,6 +68,12 @@ function cleanEdit(e,id){
   if(tool)edit.tool=tool;
   if(hasPhase)edit.at=e.at;
   if(hasOrgan)edit.organ=e.organ;
+  // Never downgrade an invalid local section into a whole-organ deletion.
+  if(Object.hasOwn(e,'sectionV1')){
+    const site=cleanSection(e.sectionV1);
+    if(!living(id)||!hasPhase||tool||!site)return null;
+    edit.sectionV1=site;
+  }
   return edit;
 }
 export function normalize(q,id='tree'){

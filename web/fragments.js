@@ -167,6 +167,27 @@ export class StageFragments {
     }
     if(this.records.length)scene.add(this.layer);
   }
+  // Carry gesture and in-flight kinematics survive a *forward preview* of
+  // the same specimen. Never carry a previous mesh into the new graph;
+  // these records own fresh renderer resources. Historical seeks start
+  // at rest, and can never capture an unrelated fragment by array index.
+  adoptPresentation(previous){
+    if(!previous||previous===this)return;
+    this.elapsed=previous.elapsed;
+    for(const old of previous.records){
+      const held=old===previous.held,falling=previous.active.includes(old);
+      if(!held&&!falling&&!old.dragging)continue;
+      const p=this.records.find(q=>q.key===old.key&&q.at===old.at&&q.editIndex===old.editIndex&&
+        q.anchor.every((x,k)=>x===old.anchor[k]));
+      if(!p)continue;
+      p.motion.position.copy(old.motion.position);
+      p.motion.quaternion.copy(old.motion.quaternion);
+      if(held){this.held=p;p.carry=old.carry;}
+      if(old.dragging){p.dragging=true;p.support=old.support;}
+      if(falling){p.started=old.started;p.program=old.program;this.active.push(p);}
+      this.bounds.union(this.boundsOf(p));
+    }
+  }
   poseMatrix(record){
     return new T.Matrix4().compose(record.motion.position,record.motion.quaternion,new T.Vector3(1,1,1))
       .multiply(new T.Matrix4().makeTranslation(...record.anchor.map(v=>-v)));

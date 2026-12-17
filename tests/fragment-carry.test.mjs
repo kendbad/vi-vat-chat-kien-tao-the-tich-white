@@ -137,3 +137,26 @@ test('a genuine V22 generated Trúc Liên fragment can be ray-held without manuf
   assert.equal(floor.held,null);assert.equal(floor.active.length,0);
   assert.deepEqual(reopened.undo.edits,[chosen.edit]);
 });
+
+test('a changing host cannot make a caught fragment fall, replay motion twice, or transfer its renderer to an old grip',()=>{
+  const a=draw([fresh()],{holdEditIndex:1}),start=a.held;
+  assert.ok(a.previewCarry(start,target));
+  const b=draw([fresh()],{phase:69});b.adoptPresentation(a);
+  assert.equal(b.held.key,start.key);assert.notEqual(b.held.object,start.object);
+  a.restore();assert.equal(b.step(38),false);
+  assert.deepEqual(recordP(b.held),target);
+  const drop=b.dropCarry(b.held,38);assert.ok(drop.moved);
+  b.step(38.11);
+  const c=draw([fresh()],{phase:70});c.adoptPresentation(b);
+  assert.equal(c.active.length,1);assert.equal(c.held,null);
+  assert.deepEqual(recordP(c.records[0]),recordP(b.records[0]));
+  c.step(39+drop.duration);
+  assert.deepEqual(recordP(c.records[0]),drop.position);
+  const mismatch=draw([fresh(1,[.5,2,.84])],{phase:70});
+  mismatch.adoptPresentation(b);
+  assert.equal(mismatch.held,null);assert.equal(mismatch.active.length,0);
+  const settled=draw([fresh()]);settled.records[0].dragging=true;
+  assert.ok(settled.previewPlacement(settled.records[0],.79,1.87));
+  const next=draw([fresh()],{phase:71});next.adoptPresentation(settled);
+  assert.deepEqual(recordP(next.records[0]),recordP(settled.records[0]));
+});

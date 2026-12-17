@@ -84,7 +84,7 @@ test('Biến thể mới and URL change preserve all 24 prior old snapshots plus
   assert.deepEqual(protectedTrail.slice(0,25),[...historical,v7]);
 });
 
-test('Original tree records visible local wounds, and releases real tissue after a proven pull, repeated stroke or dwell',()=>{
+test('Original tree records visible local wounds, and releases real tissue after a proven pull, repeated stroke or swift slash',()=>{
   const html=readFileSync('web/index.html','utf8'),app=readFileSync('web/app.js','utf8');
   assert.doesNotMatch(html,/id="bore"|id="treeTools"|data-operation="(?:matter|bore-through|crosscut)"/);
   assert.match(html,/id="edit"[^>]* hidden><span>Đục mẫu<\/span>/);

@@ -109,7 +109,7 @@ function probe(parts){
     return outside
   }
 }
-const recipeMark=e=>e&&[e.at,e.bud,e.tool,e.x,e.y,e.z,e.r]
+const recipeMark=e=>e&&[e.at,e.bud,e.tool,e.x,e.y,e.z,e.r,e.sectionV1]
 function releaseKeys(header,journal){
   // Later dated edits cannot change an earlier release. Undated legacy
   // marks still matter for the reconstructed tree's natural weather too.

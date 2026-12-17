@@ -1,3 +1,4 @@
+import {cleanSection} from './organ-section.js'
 // Matter layer. All coordinates in metres. No scene/camera/GPU objects.
 // A strand is a history of internodes, not a draw command. Its envelope
 // depends on active distal sinks. Buds of the same lineage keep their IDs.
@@ -467,6 +468,7 @@ function stampGrowth(w,{e,at,source},hit){
   const {a,i,organ,parent}=hit,tool=e.tool??'prune'
   const classic=w.treeBehavior==='original'
   if(classic&&tool!=='prune')return null
+  if(Object.hasOwn(e,'sectionV1')&&(!organ||tool!=='prune'||!cleanSection(e.sectionV1)))return null
   if(tool==='matter'||tool==='bore-through'||tool==='crosscut'){
     // The explicit trunk tools never become ordinary pruning on a miss.
     if(w.id!=='tree'||a!==w.base||organ||i<5||i>a.last-3)return null
@@ -486,7 +488,7 @@ function stampGrowth(w,{e,at,source},hit){
     for(const c of a.children)if(c.tag==='root'&&c.at<i-1)appendRoots(c)
   }
   const serial=key(e.bud,100513+at*2137)
-  const induced=source==='manual'&&role==='prune'&&w.renewalStoppedAt===undefined&&
+  const induced=!e.sectionV1&&source==='manual'&&role==='prune'&&w.renewalStoppedAt===undefined&&
     (w.id==='plant'?hasPlantRootAnatomy(w):hasRootSupply(w))?
     planInduced(w,a,parent,i,organ,serial,{UP,V,TAU,rand,key,min,max,sat,mix}):null
   return {...e,role,at,source,i,axis:a.seed,R,root:a===w.base,roots,induced,
@@ -624,7 +626,11 @@ function applyGrowth(w,event,phase){
       through:event.role==='bore-through',at:event.at,extent:event.R,elapsed,serial:event.serial})
     return true // final addressability checked against the visible wood in Form.
   }
-  if(organ){
+  if(organ&&event.sectionV1){
+    // A cut across the blade does not evict its socket or start an unrelated
+    // replacement shoot. Only the detached side leaves the conducting graph.
+    ;(organ.sections??=[]).push({site:event.sectionV1,elapsed})
+  }else if(organ){
     a.organs=a.organs.filter(o=>o!==organ)
   }else {
     if(a.last===i)return false

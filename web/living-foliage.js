@@ -37,9 +37,12 @@ export function growCanopyBlade(skin,o,a,i,attachment,stats,line){
   const midY=.31+.32*rand(S,i+107)
   const outlinePower=.76+.43*rand(S,i+159)
   const meristemColour=(.89+.16*(o.tone||0))*(.92+.08*sin(a.p[i].y*.16))
-  const shoulder=variant>.56&&referenceWidth>.30
-  const rich=variant>.86&&referenceWidth>.38
-  const narrow=!shoulder&&a.order>=4&&referenceWidth<.39
+  // Preserve the sampling rails of a wounded blade as it matures. Its
+  // positions may grow; an edge address must never become a different rail.
+  const captured=o.sections?.[0]?.site.count
+  const shoulder=captured?captured===23:variant>.56&&referenceWidth>.30
+  const rich=captured?captured===29:variant>.86&&referenceWidth>.38
+  const narrow=captured?captured===17:!shoulder&&a.order>=4&&referenceWidth<.39
   let previous
   const cap=skin.add(start,tint(sheath,.79),.68,0,-.18,o.phase)
   function append(ring){

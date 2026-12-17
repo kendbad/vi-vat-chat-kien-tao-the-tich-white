@@ -5,6 +5,11 @@ export const RATE_POSITION_MAX=91;
 export const DEFAULT_RATE_POSITION=4;
 export const RATE_LIMIT=200;
 export const BASE_PHASES_PER_SECOND=2;
+// Seconds per development phase at 1×. This is the Lab's natural-time
+// scale (not a claim about botanical age); slower heartwood, faster herbs.
+// The signed slider is always a real multiple, including reverse and zero.
+const phaseSeconds=Object.freeze({tree:20,plant:8,fantasy:12,dense:10});
+export const specimenCadence=id=>Object.hasOwn(phaseSeconds,id)?1/phaseSeconds[id]:BASE_PHASES_PER_SECOND;
 export const PHASE_BEFORE_MARK=1/1024;
 const KNEE=24,LINEAR=4,KNEE_RATE=KNEE/LINEAR;
 const LOG_SPREAD=Math.log(RATE_LIMIT/KNEE_RATE);
@@ -100,15 +105,15 @@ export class RealmClock {
     this.reanchor(shown,now);
     this.held=false;
   }
-  phaseAt(now,{min=15,max=Infinity}={}){
+  phaseAt(now,{min=15,max=Infinity,species}={}){
     if(!Number.isFinite(now)||!inRange(min,max))
       throw new RangeError('Phạm vi mốc Phát không hợp lệ.');
     const elapsed=this.held?0:Math.max(0,now-this.started)/1000;
-    return clamp(this.origin+BASE_PHASES_PER_SECOND*this.rate*elapsed,min,max);
+    return clamp(this.origin+specimenCadence(species)*this.rate*elapsed,min,max);
   }
-  target({now,shown,min=15,max=Infinity,events=[],minStep}){
+  target({now,shown,min=15,max=Infinity,events=[],minStep,species}){
     if(this.held||this.rate===0)return null;
-    return nextRealmPhase({shown,goal:this.phaseAt(now,{min,max}),min,max,events,
+    return nextRealmPhase({shown,goal:this.phaseAt(now,{min,max,species}),min,max,events,
       minStep:minStep??Math.min(.25,Math.abs(this.rate)*.25)});
   }
 }

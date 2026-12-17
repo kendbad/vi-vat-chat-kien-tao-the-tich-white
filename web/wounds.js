@@ -1,3 +1,4 @@
+import {cleanSection} from './organ-section.js';
 // A score wound is a dated change to attached tissue. Viewing the journal,
 // advancing healing, or fading the pointer trail never writes to storage.
 import {living} from './catalog.js';
@@ -27,7 +28,8 @@ export function cleanWoundTrace(raw){
   }
   while(pins.at(-1)===null)pins.pop();
   if(!pins.some((p,i)=>p&&pins[i+1]))return null;
-  return {part:raw.part,owner:raw.owner,bud:raw.bud,width:raw.width,pins};
+  const sectionV1=cleanSection(raw.sectionV1);
+  return {part:raw.part,owner:raw.owner,bud:raw.bud,width:raw.width,pins,...sectionV1&&{sectionV1}};
 }
 
 export function cleanWounds(raw,id){

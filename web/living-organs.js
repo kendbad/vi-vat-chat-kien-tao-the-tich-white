@@ -3,6 +3,7 @@
 // There is no alpha texture, billboard, intersecting leaf card or face copy.
 import {organKey,V,UP,dir,PI,TAU,GA,sin,cos,min,max,abs,pow,mix,sat,smooth,rand} from './living-growth.js'
 import {Skin,blend,tint} from './living-skin.js'
+import {splitSection,appendSurface} from './organ-section.js'
 import {growCanopyBlade} from './living-foliage.js'
 const palette={
   leaf:[[.012,.073,.042],[.16,.37,.101],[.44,.59,.135]],
@@ -16,7 +17,8 @@ const palette={
   sensor:[[.022,.087,.094],[.22,.511,.376],[.962,.543,.092]]
 }
 export function makeOrgans(w){
-  const leaf=new Skin(),bloom=new Skin(),isTree=w.id==='tree'
+  let leaf=new Skin(),bloom=new Skin()
+  const isTree=w.id==='tree'
   function unfurl(o,centre,stats,line){
     const {a,phase,len,w:width,type}=o
     const floral=['petal','cherry','filament','sensor','fungus'].includes(type)
@@ -101,7 +103,7 @@ export function makeOrgans(w){
     stats.organs++
     stats[type]=(stats[type]||0)+1
   }
-  function emit(o,c,axis,i,stats,line,attachment){
+  function grow(o,c,axis,i,stats,line,attachment){
     leaf.owner=bloom.owner=organKey(axis,o)
     if(isTree&&o.type==='leaf'&&attachment){
       growCanopyBlade(leaf,o,axis,i,attachment,stats,line);return
@@ -129,6 +131,44 @@ export function makeOrgans(w){
       const phase=rand(axis.seed,300+j)
       unfurl({type:'filament',len:len*(.29+.11*phase),w:o.w*.063,a:j*GA,phase,turn:1},c,stats,line)
     }
+  }
+  function emit(o,c,axis,i,stats,line,attachment){
+    if(!o.sections?.length)return grow(o,c,axis,i,stats,line,attachment)
+    // Isolate only this bud, not the rest of the canopy. Earlier scars and
+    // detached pieces retain original per-owner ordinal identities.
+    const prior={leaf,bloom},lines=[]
+    leaf=new Skin();bloom=new Skin()
+    grow(o,c,axis,i,stats,(a,b,color)=>lines.push({a,b,color}),attachment)
+    const tissue={leaf,bloom}
+    leaf=prior.leaf;bloom=prior.bloom
+    for(const {site,elapsed} of o.sections){
+      const section=splitSection(tissue[site.layer],site)
+      if(!section){stats.unresolvedSections=(stats.unresolvedSections||0)+1;continue}
+      const {retained,detached}=section
+      tissue[site.layer]=retained
+      stats.sections=(stats.sections||0)+1
+      // The vascular line cannot continue into the released tip. Clip only
+      // a line whose own terminal point left, not every sibling in a bloom.
+      const rim=new Set(retained.tris.slice(-retained.cutCount)),centre=V()
+      for(const v of rim){
+        centre.add(V().fromArray(retained.xyz,v*3))
+        const age=smooth(Math.min(1,elapsed/14)),shade=[.29-.16*age,.18-.11*age,.059-.03*age]
+        for(let k=0;k<3;k++)retained.rgb[3*v+k]=mix(retained.rgb[3*v+k],shade[k],.45)
+      }
+      centre.multiplyScalar(1/rim.size)
+      const lost=p=>detached.d.some((_,v)=>V().fromArray(detached.xyz,v*3).distanceToSquared(p)<1e-18)
+      // The petiole centre at the second ring is not itself a rendered
+      // vertex. When its entire collar departs, terminate both analytic
+      // lines at the seam, instead of leaving an invisible phantom link.
+      const collarLeft=isTree&&o.type==='leaf'&&[4,5,6,7].every(i=>detached.ordinals.includes(i))
+      if(collarLeft&&lines.length===2){lines[0].b=centre;lines[1].gone=true}
+      for(const path of lines)if(!path.gone){
+        if(lost(path.a))path.gone=true
+        else if(lost(path.b))path.b=centre
+      }
+    }
+    appendSurface(leaf,tissue.leaf);appendSurface(bloom,tissue.bloom)
+    for(const path of lines)if(!path.gone)line(path.a,path.b,path.color)
   }
   return {emit,leaf,bloom}
 }

@@ -16,10 +16,10 @@ const authKey='vmm.formlab.1';
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:true,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
  const url='http://127.0.0.1:'+server.address().port;
  const results=[];
- const cases=['quick','heavyBlank','heavyExact','heavyWrong','heavyRelease','lightExact','wrongPull','regrip','tipRegrip','repeatExact','separate','heal','reloadUndo','mouse','trucLien','large','dense','tapMiss','noHit','pinch'];
+ const cases=['quick','blade','bladeGrip','bladeLive','resume','heavyBlank','heavyExact','heavyWrong','heavyRelease','lightExact','wrongPull','regrip','tipRegrip','repeatExact','separate','heal','reloadUndo','mouse','trucLien','large','dense','tapMiss','noHit','pinch'];
  try{
   for(const test of which==='all'?cases:which.split(',')){
-   const id=test==='trucLien'?'plant':test==='dense'?'dense':'tree',seed=id==='plant'?6787:1731;
+   const id=test==='trucLien'||test.startsWith('blade')?'plant':test==='dense'?'dense':'tree',seed=id==='plant'?6787:1731;
    const ctx=await browser.newContext({viewport:{width:390,height:704},deviceScaleFactor:1,hasTouch:true,isMobile:true});
    const p=await ctx.newPage(),errors=[];
    p.on('pageerror',e=>errors.push(String(e)));p.on('console',m=>{if(m.type()==='error')console.error(m.text())});
@@ -38,15 +38,18 @@ const authKey='vmm.formlab.1';
     };
    },{id,seed,authKey,delay:test==='heavyRelease'?950:0});
    const wait=ms=>p.waitForTimeout(ms), state=()=>p.evaluate(({id,authKey})=>{
-     const q=JSON.parse(localStorage.getItem(authKey)).variants[id],svg=document.getElementById('scoreGesture'),m=document.getElementById('cutScore');
+     const q=JSON.parse(localStorage.getItem(authKey)).variants[id],wind=window.stage?.scene.children.find(o=>o.name==='Trảm gió'),m=document.getElementById('cutScore');
      const stage=window.stage,mark=stage?.scene.children.find(o=>o.name==='Vết rạch và sẹo mô');
      const tuple=(el)=>el.querySelector('polyline')?.getAttribute('points')?.split(' ');
      return {
        edits:q.edits,
        wounds:q.woundV1??[],
        placements:q.placementV1??[],
-       raw:svg.hidden?null:tuple(svg),clipped:m.hidden?null:tuple(m),
-       waiting:svg.classList.contains('waiting'),hint:document.querySelector('#hint').innerText,
+       raw:wind?.visible?[0,wind.geometry.attributes.position.count-3].map(k=>{
+         const pos=wind.geometry.attributes.position,j=k+1,P=stage.camera.position.clone().fromBufferAttribute(pos,j).project(stage.camera);
+         return [Math.round((1+P.x)*innerWidth/2),Math.round((1-P.y)*innerHeight/2)].join(',');
+       }):null,clipped:m.hidden?null:tuple(m),
+       waiting:false,hint:document.querySelector('#hint').innerText,
        marks:stage?.wounds?.resolved.map(x=>({open:x.open,scar:x.scar,id:x.id,end:x.end?.point,hasSurface:x.hasSurface,hits:x.hits,severed:x.severed})),
        vertices:mark?.visible?mark.geometry.attributes.position?.count:0,
        held:stage?.fragments.held?.key??null,active:stage?.fragments.active.length,
@@ -79,7 +82,21 @@ const authKey='vmm.formlab.1';
     });
     await wait(350);
     const cdp=await ctx.newCDPSession(p);
-    const touch=(type,pairs=[])=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:pairs.map(([id,x,y])=>({id,x,y,radiusX:1,radiusY:1,force:1}))});
+    // Optional recording of actual compositor frames. Does not inject
+    // geometry or pointer marks into the page. Keep original time gaps.
+    const film=process.env.FILM&&path.join(process.env.FILM,test),frames=[];
+    if(film){
+      fs.mkdirSync(film,{recursive:true});
+      cdp.on('Page.screencastFrame',({data,metadata,sessionId})=>{
+        cdp.send('Page.screencastFrameAck',{sessionId}).catch(()=>{});
+        const file='frame-'+String(frames.length).padStart(4,'0')+'.jpg';
+        fs.writeFileSync(path.join(film,file),Buffer.from(data,'base64'));
+        frames.push({file,at:metadata.timestamp??Date.now()/1000});
+      });
+      await cdp.send('Page.startScreencast',{format:'jpeg',quality:95,everyNthFrame:1});
+      await wait(550);
+    }
+    const touch=(type,pairs=[],timestamp)=>cdp.send('Input.dispatchTouchEvent',{type,timestamp,touchPoints:pairs.map(([id,x,y])=>({id,x,y,radiusX:1,radiusY:1,force:1}))});
     const P=(id,xy)=>[id,...xy];
     const A=[80,356],B=[184,350],C=[178,392],start=[146,356],stop=[214,356];
     const checks=await p.evaluate(box=>box.map(([x,y])=>[x,y,meshHit(x,y),document.elementFromPoint(x,y)?.id]),[A,B,C,start,stop]);
@@ -87,6 +104,10 @@ const authKey='vmm.formlab.1';
     let first=A;
     if(['heavyExact','heavyRelease','lightExact','repeatExact'].includes(test))first=B;
     if(['heavyWrong','wrongPull'].includes(test))first=C;
+    if(test.startsWith('blade')){
+      [start[0],start[1]]=[112,259];[stop[0],stop[1]]=[112,343];
+      if(test==='bladeGrip'||test==='bladeLive')first=[92,316];
+    }
     if(test==='trucLien'){
       const line=await p.evaluate(()=>{
         let best;
@@ -137,18 +158,19 @@ const authKey='vmm.formlab.1';
     }
     const downA=async()=>{await touch('touchStart',[P(1,first)]);await wait(125);};
     const strike=async({a=start,b=stop,lift=true}={})=>{
-      await touch('touchStart',[P(1,first),P(2,a)]);
+      const t=Date.now()/1000,seconds=test.startsWith('heavy')||test.startsWith('blade')?.044:.240;
+      await touch('touchStart',[P(1,first),P(2,a)],t);
       const n=Math.min(4,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/5));
       for(let i=1;i<=n;i++){
         const pt=a.map((x,k)=>x+(b[k]-x)*i/n);
-        await touch('touchMove',[P(1,first),P(2,pt)]);
+        await touch('touchMove',[P(1,first),P(2,pt)],t+seconds*i/n);
       }
       const view=await state();
       if(lift)await touch('touchEnd',[P(2,b)]);
       return view;
     };
     const describe=z=>({edits:z.edits.length,wounds:z.wounds.map(w=>[w.kind,w.at,w.hits]),held:z.held,active:z.active,marks:z.marks,vertices:z.vertices,workers:z.workers,note:z.note});
-    const waitCut=async()=>{await p.waitForFunction(()=>JSON.parse(localStorage.getItem('vmm.formlab.1')).variants.tree.edits.length,undefined,{timeout:12000});};
+    const waitCut=async()=>{await p.waitForFunction(id=>JSON.parse(localStorage.getItem('vmm.formlab.1')).variants[id].edits.length,id,{timeout:14000});};
     if(test==='dense'){
       const p0=await p.evaluate(()=>{
         for(let y=225;y<348;y+=3)for(let x=137;x<=255;x+=3)
@@ -164,18 +186,72 @@ const authKey='vmm.formlab.1';
       await touch('touchEnd');
     }else if(test==='mouse'){
       await p.keyboard.down('Shift');await p.mouse.move(...start);await p.mouse.down();
-      await p.mouse.move(...stop,{steps:13});assert((await state()).raw);
+      await wait(225);await p.mouse.move(...stop,{steps:13});assert((await state()).raw);
       await p.mouse.up();await p.keyboard.up('Shift');await wait(400);
       assert.equal((await state()).wounds.length,1);
     }else if(test==='pinch'){
       const a=[160,356],b=[225,356];
       await touch('touchStart',[P(1,a),P(2,b)]);
       for(let i=1;i<5;i++)await touch('touchMove',[P(1,[a[0]-i*5,356]),P(2,[b[0]+i*5,356])]);
+      await touch('touchEnd',[P(2,[245,356])]);
+      await touch('touchMove',[P(1,[120,344])]);
       await touch('touchEnd');await wait(180);
-      const z=await state();assert.ok(z.motion.some(c=>c[0]==='zoom'));assert.equal(z.wounds.length,0);
+      const z=await state();assert.ok(z.motion.some(c=>c[0]==='rotate'));assert.ok(z.motion.some(c=>c[0]==='zoom'));assert.equal(z.wounds.length,0);
+    }else if(test==='resume'){
+      first=B;await downA();
+      assert.ok((await state()).inContact,'initial hold touches actual trunk');
+      await touch('touchMove',[P(1,[204,362])]);
+      assert.ok((await state()).motion.some(c=>c[0]==='rotate'),'one finger starting on the trunk orbits');
+      await touch('touchEnd');
     }else{
+      if(test==='bladeLive')await p.evaluate(()=>setSpeed(4));
       await downA();
-      if(test==='tapMiss'){
+      if(test.startsWith('blade')){
+        const save=async label=>process.env.PICS&&await p.screenshot({path:path.join(process.env.PICS,test+'-'+label+'.png')});
+        await save('start');const sweep=await strike({lift:false});
+        assert(sweep.raw&&sweep.clipped);await save('wind');
+        await touch('touchEnd',[P(2,stop)]);
+        await p.waitForFunction(()=>JSON.parse(localStorage.getItem('vmm.formlab.1')).variants.plant.woundV1?.length,undefined,{timeout:14000});
+        const a=await state();console.log('blade',describe(a),a.wounds[0]?.trace?.sectionV1?.edges.length);
+        assert.equal(a.edits.length,1);
+        assert.equal(a.edits[0]?.sectionV1?.layer,'leaf');
+        assert.equal(!!a.held,test!=='blade');
+        const witness=await p.evaluate(bud=>{
+          const owned=root=>{
+            const g=root.getObjectByName('Phiến lá').geometry;
+            let count=0,tip=false,rooted=false;
+            for(let i=0;i<g.attributes.bud.count;i++)if(g.attributes.bud.getX(i)===bud){
+              count++;const t=g.attributes.fibre.getY(i);
+              if(t===1)tip=true;if(t===0)rooted=true;
+            }
+            return {count,tip,rooted};
+          };
+          return {kept:owned(stage.model),loose:owned(stage.fragments.records[0].object)};
+        },a.edits[0].bud);
+        console.log('section witness',witness);
+        assert.ok(!witness.kept.tip&&witness.kept.rooted&&witness.loose.tip&&!witness.loose.rooted);
+        if(test==='bladeLive'){
+          const started=await p.evaluate(()=>{window.originalStage=stage;return stage.fragments.held.motion.position.toArray();});
+          await p.waitForFunction(key=>stage!==originalStage&&stage.fragments.held?.key===key&&
+            stage.wounds.resolved.some(w=>w.progress>0),a.held,{timeout:30000});
+          const progressed=await p.evaluate(()=>({p:stage.wounds.resolved[0].progress,
+            position:stage.fragments.held.motion.position.toArray(),active:stage.fragments.active.length}));
+          console.log('live clock advanced with a held fragment',progressed);
+          assert.equal(progressed.active,0);assert.deepEqual(progressed.position,started);
+          await p.evaluate(()=>{delete window.originalStage;});
+        }
+        if(test!=='blade'){
+          const steps=film?10:1;
+          for(let i=1;i<=steps;i++){
+            const pos=first.map((x,k)=>x+([58,247][k]-x)*i/steps);
+            await touch('touchMove',[P(1,pos)]);
+          }
+          await wait(film?700:160);await save('carry');
+          assert.equal((await state()).held,a.held);
+        }
+        await touch('touchEnd');await wait(1200);
+        assert.equal((await state()).held,null);
+      }else if(test==='tapMiss'){
         await touch('touchStart',[P(1,first),P(2,B)]);await wait(740);
         await touch('touchEnd',[P(2,B)]);assert.equal((await state()).wounds.length,0);
       }else if(test==='noHit'){
@@ -184,8 +260,10 @@ const authKey='vmm.formlab.1';
         assert.equal((await state()).wounds.length,0);
       }else if(test.startsWith('heavy')){
         const progress=await strike({lift:false});
-        assert(progress.raw);assert(progress.clipped);assert(progress.waiting);
-        console.log('before hold',describe(progress),progress.raw[0],progress.raw.at(-1));
+        assert(progress.raw);assert(progress.clipped);
+        await wait(720);
+        assert.equal((await state()).edits.length,0,'time alone does not cut');
+        await touch('touchEnd',[P(2,stop)]);
         if(test==='heavyRelease'){
           await p.waitForFunction(()=>workerCuts===1,undefined,{timeout:12000});
           await touch('touchEnd',[P(1,first)]);
@@ -220,6 +298,8 @@ const authKey='vmm.formlab.1';
           assert.deepEqual(progress.raw.at(-1),stop.join(','));
           assert.notEqual(progress.clipped[0],progress.raw[0]);
           assert.notEqual(progress.clipped.at(-1),progress.raw.at(-1));
+          await touch('touchMove',[P(1,[61,339])]);
+          assert.ok((await state()).motion.some(c=>c[0]==='rotate'),'remaining finger orbits immediately');
         }
         if(test==='lightExact'||test==='wrongPull'){
           for(const i of [14,28,44])await touch('touchMove',[P(1,[first[0]+2,first[1]+(test==='wrongPull'?i:-i)])]);
@@ -283,6 +363,14 @@ const authKey='vmm.formlab.1';
     await touch('touchEnd').catch(e=>{if(!String(e).includes('Must send a TouchStart'))throw e;});await wait(120);
     assert.deepEqual(errors,[]);
     if(process.env.PICS)await p.screenshot({path:path.join(process.env.PICS,test+'.png')});
+    if(film){
+      await cdp.send('Page.stopScreencast');
+      assert.ok(frames.length>=2);
+      const last=frames.at(-1);
+      const script=frames.map(({file,at},i)=>
+        "file '"+file+"'\nduration "+Math.max(.001,(frames[i+1]?.at??at+.6)-at)+"\n").join('');
+      fs.writeFileSync(path.join(film,'capture.ffconcat'),"ffconcat version 1.0\n"+script+"file '"+last.file+"'\n");
+    }
     results.push([test,'pass']);
    }catch(e){
     console.error('FAIL',test,e,await state().catch(e=>String(e)),errors);results.push([test,'fail']);
