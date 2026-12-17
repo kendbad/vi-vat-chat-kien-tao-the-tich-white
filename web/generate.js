@@ -3,12 +3,12 @@
 import { makeField } from './fields.js';
 import { makeForm } from './forms.js';
 import { generateDense } from './dense.js';
-export function generate(id,options){
+export function generate(id,options,frames){
   if(id==='dense')return generateDense(options);
   const start=performance.now();
   const live=['tree','plant','fantasy'].includes(id);
   const method=live?0:id==='mineral'?2:1;
-  const result=(live?makeForm:makeField)(id,{...options,method});
+  const result=(live?makeForm:makeField)(id,{...options,method},frames);
   const elapsed=performance.now()-start;
   result.profile={formMs:elapsed,totalMs:elapsed};
   return result;

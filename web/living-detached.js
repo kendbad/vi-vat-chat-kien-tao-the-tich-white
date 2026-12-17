@@ -68,20 +68,20 @@ function remember(key,raw){
   }
   return raw
 }
+function packSection(source,site){
+  const q=splitSection(source,site)?.detached;
+  if(!q)return null;
+  const part=sealType({pos:q.xyz,rgb:q.rgb,fibre:q.fibre,density:q.d,buds:q.buds,
+    triangles:q.tris,cutCount:q.cutCount});
+  const parts=[null,null,null];parts[site.layer==='leaf'?1:2]=part;
+  return {parts,bytes:Object.values(part).reduce((n,p)=>n+(p?.byteLength??0),0)};
+}
 function compile(w,hit,event){
   const removed=actualTissue(w,hit,event),ornaments=makeOrgans(w)
   const {skin}=skinGrowth(w,(o,c,a,i,stats,line,attachment)=>{
     if(removed.organs.has(organKey(a,o)))ornaments.emit(o,c,a,i,stats,line,attachment)
   })
-  if(event.sectionV1){
-    const site=event.sectionV1,side=site.layer==='leaf'?1:2
-    const q=splitSection(ornaments[site.layer],site)?.detached
-    if(!q)return {reason:'invalid-section',bytes:0}
-    const part=sealType({pos:q.xyz,rgb:q.rgb,fibre:q.fibre,density:q.d,buds:q.buds,
-      triangles:q.tris,cutCount:q.cutCount})
-    const parts=[null,null,null];parts[side]=part
-    return {parts,bytes:Object.values(part).reduce((a,p)=>a+(p?.byteLength??0),0)}
-  }
+  if(event.sectionV1)return packSection(ornaments[event.sectionV1.layer],event.sectionV1)??{reason:'invalid-section',bytes:0};
   const sources=[
     hit.organ?null:selected(skin,removed.axis),
     selected(ornaments.leaf,removed.organs),selected(ornaments.bloom,removed.organs)
@@ -120,11 +120,12 @@ function packageGeometry(w,parts){
   }
   return object
 }
-export function detachedAtStamp(w,hit,event,editIndex,trackKey){
+export function detachedAtStamp(w,hit,event,editIndex,trackKey,verifiedLeaf){
   // Manual material removal only. Bores are not counted as broken limbs.
   if(event.source!=='manual'||!['prune','crosscut'].includes(event.role))return null
   const cacheKey=trackKey+'|'+editIndex
-  const raw=memo.get(cacheKey)??remember(cacheKey,compile(w,hit,event))
+  const raw=memo.get(cacheKey)??remember(cacheKey,
+    (verifiedLeaf&&packSection(verifiedLeaf,event.sectionV1))||compile(w,hit,event))
   if(!raw.parts)return {issue:raw.reason,at:event.at,editIndex}
   const object=packageGeometry(w,raw.parts),bounds=new T.Box3().setFromObject(object)
   const anchor=bounds.getCenter(new T.Vector3()).toArray()

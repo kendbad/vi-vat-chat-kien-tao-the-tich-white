@@ -302,7 +302,11 @@ export class StageFragments {
     return this.dropCarry(record,elapsed);
   }
   apply(record,t){
-    const age=record.started===undefined?t:Math.max(0,t-record.started);
+    const start=record.started??0,end=start+record.program.duration;
+    // Compare the absolute end before subtracting the release time. In
+    // reduced-motion settling, (start+duration)-start can otherwise be
+    // one ULP short of duration and leave a motionless active fragment.
+    const age=t>=end?Infinity:Math.max(0,t-start);
     return this.paint(record,this.pose(record.program,age));
   }
   paint(record,{position,quaternion,settled}){

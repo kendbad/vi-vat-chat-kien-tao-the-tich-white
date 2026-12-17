@@ -8,6 +8,8 @@ import {makeOrgans} from './living-organs.js'
 import {dressLiving} from './living-fibres.js'
 import {detachedAtStamp} from './living-detached.js'
 import {livingJournal} from './living-history.js'
+import {captureLiveFrame,planLocalLeaf} from './living-frame-reuse.js'
+import {renderTissueGeometry} from './living-render-geometry.js'
 export {dressLiving}
 
 function volume(grid,faces){
@@ -39,46 +41,25 @@ function compact(s){
   s.xyz.length=s.fibre.length=s.rgb.length=length*3
   for(let i=0;i<s.tris.length;i++)s.tris[i]=used[s.tris[i]]
 }
-function quantize(geo,key,Constructor,scale,lo){
-  const a=geo.attributes[key], packed=new Constructor(a.array.length)
-  for(let i=0;i<packed.length;i++)packed[i]=Math.round(Math.max(lo,Math.min(1,a.array[i]))*scale)
-  geo.setAttribute(key,new THREE.BufferAttribute(packed,a.itemSize,true))
-}
-function asMesh(group,name,data,roughness,parts,kind,sapling){
-  if(!data.d.length)return 0
-  if(kind==='bark'||kind==='stem')compact(data)
-  const geo=new THREE.BufferGeometry()
-  if(kind)geo.setAttribute('fibre',new THREE.Float32BufferAttribute(data.fibre,3))
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(data.xyz,3))
-  geo.setAttribute('color',new THREE.Float32BufferAttribute(data.rgb,3))
-  geo.setAttribute('density',new THREE.Float32BufferAttribute(data.d,1))
-  geo.setAttribute('bud',new THREE.Uint32BufferAttribute(data.buds,1))
-  // Owner-local identity survives compaction, growth and unrelated cuts.
-  // For wounds we later require all three vertices AND their actual face.
-  if(data.ordinals.some(i=>i>=65536))throw Error('Quá nhiều đỉnh trên cùng một mắt mô.')
-  geo.setAttribute('tissueOrdinal',new THREE.Uint16BufferAttribute(data.ordinals,1))
-  geo.setIndex(data.tris)
-  geo.computeVertexNormals()
-  if(kind==='canopy'){
-    // Preserve the analytic triangle form. Compact only bounded shading
-    // attributes (relative precision ≤1/32767), never position or bud IDs.
-    quantize(geo,'fibre',Int16Array,32767,-1)
-    quantize(geo,'normal',Int16Array,32767,-1)
-    quantize(geo,'color',Uint16Array,65535,0)
+function asMesh(group,name,data,roughness,parts,kind,sapling,core){
+  if(!core&&!data.d.length)return 0
+  let geo=core?(core.fresh?core.geometry:core.geometry.clone()):null
+  if(!core){
+    if(kind==='bark'||kind==='stem')compact(data)
+    geo=renderTissueGeometry(data,kind)
   }
-  geo.computeBoundingBox()
-  geo.computeBoundingSphere()
   const mat=new THREE.MeshStandardMaterial({roughness,vertexColors:true,side:THREE.FrontSide})
   mat.name=name
   if(kind)mat.userData.cambium=kind
   if(sapling)mat.userData.sapling=sapling
   const body=new THREE.Mesh(geo,mat)
   body.name=name;body.castShadow=body.receiveShadow=true
-  if(data.trunkFaces)body.userData.trunkFaces=data.trunkFaces
+  const trunkFaces=core?.trunkFaces??data?.trunkFaces
+  if(trunkFaces)body.userData.trunkFaces=trunkFaces
   group.add(body)
   if(kind)dressLiving(body)
   const grid=geo.attributes.position.array,faces=geo.index.array
-  const vol=volume(grid,faces)
+  const vol=core?.volume??volume(grid,faces)
   parts.push({grid:grid.slice(),faces:faces.slice(),dens:geo.attributes.density.array.slice(),name,box:geo.boundingBox.clone()})
   return vol
 }
@@ -121,31 +102,39 @@ function releaseKeys(header,journal){
   for(const {e,i} of ordered){text+=';'+JSON.stringify([i,recipeMark(e)]);endAt.set(i,text.length)}
   return i=>text.slice(0,endAt.get(i)??0)
 }
-export function makeForm(id,opts={}){
+export function makeForm(id,opts={},frames){
   if(!['tree','plant','fantasy'].includes(id))throw new Error('Unknown growth family: '+id)
   const detached=[],detachedIssues=[]
   const journal=livingJournal(id,opts.edits)
   const header=[id,opts.seed??1731,opts.moisture,opts.wind,opts.treeBehavior,opts.adultStart,opts.finiteAdultEnd]
   const causalKey=opts.extractDetached?releaseKeys(header,journal):null
+  const local=planLocalLeaf(id,opts,frames?.previous)
   const observeCut=causalKey===null?undefined:(w,hit,event,editIndex)=>{
-    const part=detachedAtStamp(w,hit,event,editIndex,causalKey(editIndex))
+    const leaf=local?.before(w,hit,event,editIndex)
+    const part=detachedAtStamp(w,hit,event,editIndex,causalKey(editIndex),leaf)
     if(!part)return undefined
     return ()=>{if(part.issue)detachedIssues.push(part);else detached.push(part)}
   }
   const w=growMatter(id,{...opts,observeCut}),org=makeOrgans(w)
-  const {skin,lines,stain,stats}=skinGrowth(w,org.emit)
+  const patch=local?.after(w)
+  const cache=!patch&&frames?.save?captureLiveFrame(id,opts,w,org):null
+  const {skin,lines,stain,stats}=patch??skinGrowth(w,org.emit,cache?.watch)
   const object=new THREE.Group(),structure=new THREE.Group(),parts=[]
   object.name=id;structure.name='Mạng dẫn'
   const names=id==='tree'?['Lõi gỗ · vỏ già','Lá · dương xỉ','Hoa · nấm cộng sinh']:
     id==='plant'?['Thân · mạch nước','Phiến lá','Cánh hoa · nhị']:['Trục cộng sinh','Mang lọc','Tua cảm thụ']
-  const core=asMesh(object,names[0],skin,id==='tree'?.93:.71,parts,id==='tree'?'bark':'stem',w.base.juvenile)
-  const blade=asMesh(object,names[1],org.leaf,id==='fantasy'?.46:id==='tree'?.91:.71,parts,id==='fantasy'?'comb':id==='plant'?'blade':'canopy')
-  const spore=asMesh(object,names[2],org.bloom,.68,parts,id==='plant'?'petal':null)
+  const core=asMesh(object,names[0],skin,id==='tree'?.93:.71,parts,id==='tree'?'bark':'stem',w.base.juvenile,patch?.core)
+  const blade=asMesh(object,names[1],org.leaf,id==='fantasy'?.46:id==='tree'?.91:.71,parts,id==='fantasy'?'comb':id==='plant'?'blade':'canopy',undefined,patch?.leaf)
+  const spore=asMesh(object,names[2],org.bloom,.68,parts,id==='plant'?'petal':null,undefined,patch?.bloom)
   const trace=new THREE.BufferGeometry()
   trace.setAttribute('position',new THREE.Float32BufferAttribute(lines,3))
   trace.setAttribute('color',new THREE.Float32BufferAttribute(stain,3))
   const net=new THREE.LineSegments(trace,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.93}))
   structure.add(net)
+  if(cache)frames.save(cache.finish({coreMesh:object.getObjectByName(names[0]),coreVolume:core,
+    leafMesh:object.getObjectByName(names[1]),bloomMesh:object.getObjectByName(names[2]),
+    bloomVolume:spore,lines,stain,stats}))
+  if(patch)frames?.mark?.('single-leaf')
   const phase=w.previewPhase??w.phase
   const beforeAge=phase<100,recovery=stats.scarMaturity||stats.woundMaturity||0
   let evolution

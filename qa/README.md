@@ -63,3 +63,25 @@ Ca hồi quy WebGL từ Site thử V1: `orbitSlash` (Thiên Dung) và
 và còn rê khi B bắt đầu vuốt. Camera đứng nguyên trong vệt; nhấc B rồi
 rê A đúng từ tọa độ sau cùng. Nhát trúng sinh vết cục bộ; nhát hụt chỉ có
 lưỡi gió. Thả A không sinh chạm đo mật độ. Không đo tốc độ dựng hình.
+
+### Tái sử dụng vi vật chất cùng mốc
+
+`node --test tests/organ-section.test.mjs` và `node qa/local-leaf-worker.mjs`.
+
+Lần cắt thứ nhất xuyên kín một phiến lá/mang ở đúng mốc nguyên có thể dùng
+lát bất biến đã được Worker chấp nhận: lõi, hoa, phần còn lại của tán.
+Cây và mảnh vẫn đi qua bộ sinh hình chính thống, cùng world space, seed,
+mốc, bud, hàng rào kiểm, mặt cắt/cap, vật liệu, mô hình rơi, vết thương và
+lịch lưu. Chỉ cơ quan được tỉa sinh lại, chắp vào đúng phạm vi bộ đệm cũ,
+và cập nhật đoạn mạch của nó. Mẫu có lịch cũ, mốc khác, cắt thân/nhiều lần,
+hết ngân sách cache hay witness không trùng sẽ chạy đường dựng toàn mẫu.
+
+Cache giữ tối đa một snapshot Worker (25 MiB trần ước lượng, không giữ
+scene GPU cũ). Đối chứng chuyển đúng source ba loài qua hai Worker độc
+lập: một bên chấp nhận mốc chuẩn, một bên từ chối mốc rồi dựng toàn mẫu.
+So geometry/index/attributes/groups, chất liệu, thống kê, điểm dò và dư
+lịch mảnh. Log thời gian tô pô trong Worker không phải FPS hay iPhone.
+
+Đường nhanh CPU này vẫn chuyển đầy đủ bộ đệm tới renderer. Chưa phải cổng
+D của thiên địa đa cấp; bước sau là bản vá theo cơ quan hoặc vùng có
+revision, checksum, journal và đường quay về dựng đầy đủ.

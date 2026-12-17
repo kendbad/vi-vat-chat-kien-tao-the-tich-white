@@ -160,3 +160,14 @@ test('a changing host cannot make a caught fragment fall, replay motion twice, o
   const next=draw([fresh()],{phase:71});next.adoptPresentation(settled);
   assert.deepEqual(recordP(next.records[0]),recordP(settled.records[0]));
 });
+
+test('an exact end stamp settles even if subtracting the release stamp rounds below duration',()=>{
+  const stage=Object.create(StageFragments.prototype);
+  stage.pose=(program,at)=>({settled:at>=program.duration});
+  stage.paint=(_,pose)=>pose.settled;
+  const record={started:.4,program:{duration:.3}};
+  const end=record.started+record.program.duration;
+  assert(end-record.started<record.program.duration);
+  assert.equal(stage.apply(record,end-1e-6),false);
+  assert.equal(stage.apply(record,end),true);
+});

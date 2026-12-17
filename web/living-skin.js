@@ -407,13 +407,18 @@ function cap(skin,a,ring,F,i,first){
   if(!first&&!a.cut)p.addScaledVector(a.p[i].clone().sub(a.p[i-1]).normalize(),a.r[i]*.65)
   skin.seal(skin.add(p,c,a.tissue[i]),ring,first)
 }
-export function skinGrowth(w,emit){
+export function skinGrowth(w,emit,observe){
   const skin=new Skin(),nodes=[],stats={nodes:0,organs:0,forks:0,cuts:w.cuts,seed:w.seed,age:w.growth,hollows:0,throughBores:0,crosscuts:w.crosscuts,shoots:0,editsApplied:w.applied,phase:w.phase}
   if(w.treeBehavior==='original')stats.originalWindow=0
   const lines=[],stain=[],attachments=[],apertureEvents=[]
   skin.forks=[]
   function line(a,b,c){
     lines.push(a.x,a.y,a.z,b.x,b.y,b.z);stain.push(...c,...c)
+  }
+  function emitAt(o,c,a,i,stats,line,attachment){
+    const done=observe?.(o,c,a,i,attachment,lines.length);
+    emit(o,c,a,i,stats,line,attachment);
+    done?.(lines.length);
   }
   function inflate(a,socket){
     const begin=firstRing(a,socket),n=a.ring
@@ -525,7 +530,7 @@ export function skinGrowth(w,emit){
         if(cells[i*n+j]&&cells[i*n+mod(j-1,n)]&&cells[(i-1)*n+j]&&cells[(i-1)*n+mod(j-1,n)])continue
         attachments.push({o,host:rings[i][j],c,a,i});continue
       }
-      emit(o,c,a,i,stats,line)
+      emitAt(o,c,a,i,stats,line)
     }
     for(const {child,socket} of ports){stats.forks++;inflate(child,socket)}
   }
@@ -534,8 +539,8 @@ export function skinGrowth(w,emit){
   for(const {o,host,neighbour,c,a,i,blend} of attachments){
     if(neighbour!==undefined){
       const face=skin.pos(host).lerp(skin.pos(neighbour),blend)
-      emit(o,face,a,i,stats,line,{p:face,outward:face.clone().sub(c).normalize()})
-    }else emit(o,skin.pos(host).lerp(c,.023),a,i,stats,line)
+      emitAt(o,face,a,i,stats,line,{p:face,outward:face.clone().sub(c).normalize()})
+    }else emitAt(o,skin.pos(host).lerp(c,.023),a,i,stats,line)
   }
   return {skin,lines,stain,stats,nodes,apertureEvents}
 }

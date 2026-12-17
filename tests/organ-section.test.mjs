@@ -9,7 +9,33 @@ import {surfacePin} from '../web/score-surface.js';
 import {captureScoreGrip,matchScoreGrip} from '../web/score-grip.js';
 
 const V=()=>new T.Vector3(),rect={width:900,height:900,left:0,top:0};
-const read=(id,q)=>makeForm(id,{...q,extractDetached:true});
+const read=(id,q,frames)=>makeForm(id,{...q,extractDetached:true},frames);
+function sameMeshes(a,b){
+  assert.equal(a.name,b.name);
+  assert.deepEqual(a.userData,b.userData);
+  assert.equal(a.children.length,b.children.length);
+  if(a.geometry){
+    assert.deepEqual(a.geometry.groups,b.geometry.groups);
+    assert.deepEqual(a.geometry.index?.array,b.geometry.index?.array);
+    assert.deepEqual(Object.keys(a.geometry.attributes),Object.keys(b.geometry.attributes));
+    for(const [key,x] of Object.entries(a.geometry.attributes)){
+      const y=b.geometry.attributes[key];assert.equal(x.normalized,y.normalized);
+      assert.deepEqual(x.array,y.array,'same rendered '+a.name+' / '+key);
+    }
+    const paints=x=>[x].flat().map(m=>[m.name,m.side,m.roughness,m.vertexColors,m.color?.toArray()]);
+    assert.deepEqual(paints(a.material),paints(b.material));
+  }
+  for(let i=0;i<a.children.length;i++)sameMeshes(a.children[i],b.children[i]);
+}
+function sameResult(a,b){
+  assert.deepEqual(a.stats,b.stats);assert.deepEqual(a.detachedIssues,b.detachedIssues);
+  sameMeshes(a.object,b.object);sameMeshes(a.structure,b.structure);
+  assert.equal(a.detached.length,b.detached.length);
+  for(let i=0;i<a.detached.length;i++){
+    const {object:oa,...ta}=a.detached[i],{object:ob,...tb}=b.detached[i];
+    assert.deepEqual(ta,tb);sameMeshes(oa,ob);
+  }
+}
 function range(mesh,owner){
   const g=mesh.geometry,I=g.index.array,{bud,position,tissueOrdinal,fibre}=g.attributes;
   const start=I.findIndex(k=>bud.getX(k)===owner);
@@ -91,7 +117,10 @@ function swipe(mesh,owner,level=.52){
 for(const [id,seed,part] of [['plant',6787,'Phiến lá'],['fantasy',1731,'Mang lọc'],['tree',1731,'Lá · dương xỉ']]){
   test(id+': original folded blade is physically divided, still attached on one side, conserved and replayable',()=>{
     const q={growth:1,seed,edits:[],...(id==='tree'?{treeBehavior:'original'}:{})};
-    const before=read(id,q),host=before.object.getObjectByName(part);before.object.updateMatrixWorld(true);
+    let frame=null;
+    const init=performance.now(),before=read(id,q,{save:v=>{frame=v;}}),initialMs=performance.now()-init;
+    const host=before.object.getObjectByName(part);before.object.updateMatrixWorld(true);
+    assert(frame&&frame.bytes<=25*1024*1024,'bounded accepted raw frame');
     const {bud,fibre}=host.geometry.attributes;
     const owner=bud.getX(id==='tree'?Math.floor(fibre.array.findIndex((x,i)=>i%3===1&&x<0)/3):0);
     const old=range(host,owner),volume=checkVolume(host,owner);
@@ -101,7 +130,14 @@ for(const [id,seed,part] of [['plant',6787,'Phiến lá'],['fantasy',1731,'Mang 
     const opts=normalize({...q,edits:[e]},id);
     assert.deepEqual(opts.edits,[e]);
     assert.equal(normalize({...q,edits:[{...e,sectionV1:{...sectionV1,edges:[]}}]},id).edits.length,0);
-    const after=read(id,opts);
+    let scope;
+    const start=performance.now(),after=read(id,opts,{previous:frame,mark:s=>{scope=s;}}),
+      localMs=performance.now()-start,baseline=performance.now(),reference=read(id,opts),cold=performance.now()-baseline;
+    assert.equal(scope,'single-leaf','targeted viewport-independent path');
+    sameResult(after,reference);
+    for(const p of [old.points[0],old.points.at(-1),hit.point,new T.Vector3(1000,1000,1000)])
+      assert.deepEqual(after.sample(p.x,p.y,p.z),reference.sample(p.x,p.y,p.z));
+    console.log('same-phase leaf reuse',id,{initialMs,coldRetainedOnlyMs:cold,cachedMs:localMs,rawBytes:frame.bytes});
     assert.deepEqual(after.detachedIssues,[]);
     assert.equal(after.stats.sections,1);assert.equal(after.stats.unresolvedSections,undefined);
     assert.equal(after.detached.length,1);
@@ -124,7 +160,9 @@ for(const [id,seed,part] of [['plant',6787,'Phiến lá'],['fantasy',1731,'Mang 
       assert.equal(!!match,height>.5,'only the held side of the actual cut transfers to the moving fragment');
     }
     stored.geometry.setDrawRange(0,Infinity);
-    const mature=read(id,{...opts,growth:1.08});
+    let reusedLater;
+    const mature=read(id,{...opts,growth:1.08},{previous:frame,mark:s=>{reusedLater=s;}});
+    assert.equal(reusedLater,undefined,'new growth must regenerate the authoritative specimen');
     assert.equal(mature.stats.sections,1);assert.equal(mature.stats.unresolvedSections,undefined);
     const replay=mature.detached[0].object.getObjectByName(part);
     assert.deepEqual(piece.geometry.attributes.position.array,replay.geometry.attributes.position.array);
