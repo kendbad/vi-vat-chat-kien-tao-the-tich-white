@@ -2,15 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attachInput} from '../web/input.js';
 
-function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,orbitable=false,validMove=()=>true,regripScore,takeRegrip,watchHold=false}={}){
-  const calls=[],capture=new Set(),pans=[];
+function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,orbitable=false,validMove=()=>true,regripScore,takeRegrip,watchHold=false,watchTap=false}={}){
+  const calls=[],capture=new Set(),pans=[],turns=[];
   globalThis.window=new EventTarget();
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null,querySelectorAll:()=>[]});
   const canvas=Object.assign(new EventTarget(),{clientHeight:852,
     setPointerCapture:id=>capture.add(id),hasPointerCapture:id=>capture.has(id),
     releasePointerCapture:id=>capture.delete(id)});
   let taken=false,carrying=false;
-  const nav={zoom:()=>calls.push('pinch'),pan:(...p)=>pans.push(p),rotate:()=>calls.push('orbit'),stop(){}};
+  const nav={zoom:()=>calls.push('pinch'),pan:(...p)=>pans.push(p),rotate:(...d)=>{calls.push('orbit');turns.push(d);},stop(){}};
   const handles={
     allowOrbit:()=>orbitable,
     move:(x,y)=>calls.push(['move',x,y]),
@@ -25,8 +25,9 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
   };
   const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,isBlankAt:blank,onInteraction(){},
     onBlankAnchor:(x,y)=>{calls.push(['anchor',x,y]);return handles;},
+    onOrbitAnchor:(x,y)=>{calls.push(['camera-anchor',x,y]);return handles;},
     onTissue:()=>tissue?handles:null,onGrab:()=>loose?{move:handles.move,finish:handles.finish}:null,
-    onTap(){},onShortcut(){}});
+    onTap(){if(watchTap)calls.push('tap');},onShortcut(){}});
   function pointer(type,{x=140,y=400,id=1,kind='mouse',shift=false,button=0,at=100}={}){
     const e=new Event(type,{cancelable:true});
     Object.defineProperties(e,{timeStamp:{value:at}});
@@ -38,7 +39,7 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
     Object.assign(e,{code,key:code.startsWith('Shift')?'Shift':'x',shiftKey});
     window.dispatchEvent(e);
   }
-  return {pointer,key,calls,pans,adapter,capture,commit(){taken=carrying=true;}};
+  return {pointer,key,calls,pans,turns,adapter,capture,commit(){taken=carrying=true;}};
 }
 
 test('only Shift+primary arms mouse scoring, Shift release alone only requests a lock',()=>{
@@ -417,9 +418,9 @@ test('late second contact on Bích or non-blank ineligible tissue cannot pan, zo
   }
 });
 
-test('single background drag rotates immediately; an established drag cannot become a pinch or score',()=>{
-  for(const at of [125,260]){
-    const a=fixture({tissue:false}),kind='touch';
+test('an orbit hands off to a second touch even inside the pinch timing window and resumes exactly',()=>{
+  for(const at of [125,260])for(const originIsAir of [true,false]){
+    const a=fixture({tissue:false,blank:()=>originIsAir,orbitable:true,watchTap:true}),kind='touch';
     a.pointer('pointerdown',{kind,id:1,x:65,at:100});
     a.pointer('pointermove',{kind,id:1,x:80,at:110});
     assert.deepEqual(a.calls,['orbit']);
@@ -427,11 +428,45 @@ test('single background drag rotates immediately; an established drag cannot bec
     a.pointer('pointermove',{kind,id:1,x:65,at:at+15});
     a.pointer('pointermove',{kind,id:2,x:181,at:at+20});
     a.pointer('pointerup',{kind,id:2,x:181,at:at+30});
-    a.pointer('pointerup',{kind,id:1,x:65,at:at+38});
-    assert.deepEqual(a.calls,['orbit']);assert.deepEqual(a.pans,[]);
+    assert.deepEqual(a.calls.slice(0,3),['orbit',['camera-anchor',80,400],['score',165,400,true]]);
+    assert.deepEqual(a.calls.filter(c=>c[0]==='trace'||c[0]==='end'),[['trace',181,400],['end',true]]);
+    assert.deepEqual([...a.capture],[1]);
+    assert.deepEqual(a.turns,[[15/852,0]],'no orbit during wound movement');
+    assert.deepEqual(a.pans,[]);assert(!a.calls.includes('pinch'));
+    a.pointer('pointermove',{kind,id:1,x:67,y:399,at:at+32});
+    a.pointer('pointerup',{kind,id:1,x:67,y:399,at:at+38});
+    assert.deepEqual(a.turns,[[15/852,0],[2/852,-1/852]]);
+    assert(!a.calls.includes('tap'));assert.equal(a.capture.size,0);assert(!a.adapter.active());
   }
 });
 
+test('loss of the cutting pointer after an orbit resumes the anchor, without creating a cut or tap',()=>{
+  const a=fixture({tissue:false,orbitable:true,watchTap:true}),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:75,at:100});
+  a.pointer('pointermove',{kind,id:1,x:95,at:131});
+  a.pointer('pointerdown',{kind,id:2,x:200,at:145});
+  a.pointer('pointermove',{kind,id:2,x:224,at:162});
+  a.pointer('pointermove',{kind,id:1,x:102,at:174});
+  a.pointer('lostpointercapture',{kind,id:2,x:224,at:179});
+  assert.deepEqual(a.calls.at(-1),['end',false]);
+  a.pointer('pointermove',{kind,id:1,x:104,at:180});
+  a.pointer('pointerup',{kind,id:1,x:104,at:181});
+  assert.deepEqual(a.turns,[[20/852,0],[2/852,0]]);
+  assert(!a.calls.includes('tap'));assert(!a.adapter.active());assert.equal(a.capture.size,0);
+});
+
+test('a mode that disallows score is not overridden by an active free camera drag',()=>{
+  const a=fixture({tissue:false,enabled:false,orbitable:true}),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:65,at:100});
+  a.pointer('pointermove',{kind,id:1,x:80,at:110});
+  a.pointer('pointerdown',{kind,id:2,x:165,at:180});
+  a.pointer('pointermove',{kind,id:2,x:181,at:207});
+  a.pointer('pointerup',{kind,id:2,x:181,at:209});
+  a.pointer('pointermove',{kind,id:1,x:86,at:212});
+  a.pointer('pointerup',{kind,id:1,x:86,at:215});
+  assert.deepEqual(a.calls,['orbit','orbit']);
+  assert.deepEqual(a.turns,[[15/852,0],[6/852,0]]);
+});
 
 test('Shift+primary can start a stroke from genuine open air without panning',()=>{
   const a=fixture({tissue:false});

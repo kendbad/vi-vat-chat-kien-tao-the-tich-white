@@ -122,7 +122,16 @@ function contact(model,box,center,radius,fixedY){
   shadow.name='Tiếp xúc nền';
   return shadow;
 }
-export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,holdPieceKey,placement}={}){
+function releaseMaterials(materials){
+  // Only the old material objects stay alive for the shader refcounts;
+  // this closure does not capture a second scene or any vertex buffers.
+  return ()=>{
+    for(const m of materials)m.dispose();
+    materials.clear();
+  };
+}
+
+export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,holdPieceKey,placement,fitCamera=true}={}){
   const scene=new T.Scene(),model=result.object;
   scene.add(model);
   model.updateMatrixWorld(true);
@@ -197,7 +206,7 @@ export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,
     camera.lookAt(target);camera.updateMatrixWorld();
     return d;
   }
-  frame(aspect);
+  if(fitCamera)frame(aspect);
   function setMode(mode,cut=.5){
     inspection.apply(mode,cut);
     fragments.setMode(mode);
@@ -209,10 +218,13 @@ export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,
     frameBox.copy(box).union(fragments.bounds);frameBox.getCenter(frameCenter);
     frameRadius=Math.max(.001,frameBox.getSize(new V()).length()/2);
   }
-  function dispose(){
+  let disposed=false;
+  function dispose({retainPrograms=false}={}){
+    if(disposed)return;
+    disposed=true;
     fragments.restore();
-    inspection.dispose();
     const mats=new Set(),geos=new Set(),tex=new Set();
+    inspection.dispose(m=>mats.add(m));
     scene.traverse(n=>{
       if(n.isInstancedMesh)n.dispose();
       if(n.material)for(const m of [n.material].flat()){
@@ -221,9 +233,12 @@ export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,
       }
       if(n.geometry)geos.add(n.geometry);
     });
-    for(const list of [mats,geos,tex]) for(const v of list)v.dispose();
+    for(const list of [geos,tex]) for(const v of list)v.dispose();
     lightRig.main.shadow.dispose();
     result.dispose?.();
+    const release=releaseMaterials(mats);
+    if(retainPrograms)return release;
+    release();
   }
   return {scene,camera,target,radius,box,center,get frameRadius(){return frameRadius;},frameCenter,model,ground,environment,lightRig,inspection,fragments,wounds,setMode,frame,refreshPlacementFrame,dispose};
 }

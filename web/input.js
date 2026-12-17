@@ -1,7 +1,7 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
 // A held specimen and the transient cutting tip can be different pointers.
 const scoreReleaseSlop=2, coDownMs=48;
-export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,onBlankAnchor,canScore=()=>true,isBlankAt=()=>false}){
+export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,onBlankAnchor,onOrbitAnchor,canScore=()=>true,isBlankAt=()=>false}){
   const pointers=new Map(),keys=new Set(),parked=new Map(),releases=[];
   const pads={move:[0,0],look:[0,0]};
   let gesture=null,freeTrial=null,pairConsumed=false,grab=null,parkedFinish=null,lastTap=0,lastX=0,lastY=0;
@@ -132,15 +132,19 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   canvas.addEventListener('pointerdown',e=>{
     if(!navigation())return;
     if(pointers.size>=2||parked.size){if(e.pointerType==='touch')e.preventDefault();return;}
-    // A stationary background finger is a neutral anchor only once a
-    // later tip arrives. Until then, one-finger orbit stays immediate.
+    // A first finger owns the camera until a later touch claims a slash.
+    // A real orbit is already decided: the new pair cannot be a pinch,
+    // even when both downs were within the timing window. A neutral
+    // camera anchor is never a new grip on the material now under A.
     if(!grab&&!pairConsumed&&pointers.size===1&&e.pointerType==='touch'&&!pointers.has(e.pointerId)){
       const [[id,a]]=pointers;
-      if(a.blank&&a.d<=3&&e.timeStamp-a.t>coDownMs&&canScore()){
-        const handles=onBlankAnchor?.(a.x,a.y);
+      if(a.touch&&!a.pan&&canScore()){
+        const claim=a.orbiting?onOrbitAnchor:a.blank&&e.timeStamp-a.t>coDownMs?onBlankAnchor:null;
+        const handles=claim?.(a.x,a.y);
         if(handles){
           pointers.delete(id);
           grab=newGrab(id,'touch',a.x,a.y,a.t,handles,true);
+          grab.started=!!a.orbiting;
         }
       }
     }
@@ -260,7 +264,7 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       const next=pair();movePair(n,gesture,next);gesture=next;
     }else if(!pairConsumed&&p.d>3){
       if(p.pan)n.pan(dx/unit,dy/unit);
-      else n.rotate(dx/unit,dy/unit);
+      else if(dx||dy){p.orbiting=true;n.rotate(dx/unit,dy/unit);}
     }
   });
   const release=e=>{

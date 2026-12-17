@@ -44,6 +44,14 @@ export class Navigation {
       this.desired=this.sph.radius;
     }
   }
+  holdRenderedOrbit(){
+    if(this.flight)return;
+    // A move may be queued in the orbit but not rendered yet. Score
+    // against the last visible camera, not a pose the player never saw.
+    this.sph.setFromVector3(this.h.subVectors(this.cam.position,this.center));
+    this.goal.copy(this.center);this.desired=this.sph.radius;
+    this.auto=false;this.frameMoved=true;
+  }
   rotate(dx,dy){
     this.frameMoved=true;
     if(this.flight){

@@ -57,3 +57,9 @@ Ca chuyển tiếp của Black từ White V29 (b7c26ec):
 - **blade, bladeGrip, bladeLive**: Trúc Liên 6787, quét ngang phiến trái thật. Tìm lại đúng mã chồi trên hai lưới. Đầu phiến chỉ còn trên mảnh rời, chân phiến vẫn thuộc cây. So sánh khi ngón đầu ở nền, ở đầu phiến và khi đồng hồ +1× đang tiến.
 - **noHit, tapMiss, heavyExact, heavyRelease**: vệt gió 3D không phải chứng cứ tổn thương. Thời gian đứng yên không chém mạnh. Thả trước khi Worker trả kết quả không làm mảnh dính tay.
 - **tests/organ-section.test.mjs** kiểm ba loài, mép kín, thể tích hai phần, nhận diện bên nắm, cuống, phát lại và chuyển pha. Thao tác trên chỉ nhằm kiểm thử tự động; chủ dự án nghiệm thu cảm giác bằng máy thật.
+
+Ca hồi quy WebGL từ Site thử V1: `orbitSlash` (Thiên Dung) và
+`orbitSlashMiss` (Trúc Liên). Ngón A đã đổi góc từ khoảng trống, vẫn giữ
+và còn rê khi B bắt đầu vuốt. Camera đứng nguyên trong vệt; nhấc B rồi
+rê A đúng từ tọa độ sau cùng. Nhát trúng sinh vết cục bộ; nhát hụt chỉ có
+lưỡi gió. Thả A không sinh chạm đo mật độ. Không đo tốc độ dựng hình.

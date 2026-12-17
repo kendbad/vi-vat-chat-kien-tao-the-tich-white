@@ -16,10 +16,11 @@ const authKey='vmm.formlab.1';
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:true,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
  const url='http://127.0.0.1:'+server.address().port;
  const results=[];
- const cases=['quick','blade','bladeGrip','bladeLive','resume','heavyBlank','heavyExact','heavyWrong','heavyRelease','lightExact','wrongPull','regrip','tipRegrip','repeatExact','separate','heal','reloadUndo','mouse','trucLien','large','dense','tapMiss','noHit','pinch'];
+ const cases=['quick','blade','bladeGrip','bladeRegrab','bladeLive','resume','orbitSlash','orbitSlashMiss','heavyBlank','heavyExact','heavyWrong','heavyRelease','lightExact','wrongPull','regrip','tipRegrip','repeatExact','separate','heal','reloadUndo','mouse','trucLien','large','dense','tapMiss','noHit','pinch'];
  try{
   for(const test of which==='all'?cases:which.split(',')){
-   const id=test==='trucLien'||test.startsWith('blade')?'plant':test==='dense'?'dense':'tree',seed=id==='plant'?6787:1731;
+   const id=test==='trucLien'||test.startsWith('blade')||test==='orbitSlashMiss'?'plant':test==='dense'?'dense':'tree',
+     seed=id==='plant'?6787:1731;
    const ctx=await browser.newContext({viewport:{width:390,height:704},deviceScaleFactor:1,hasTouch:true,isMobile:true});
    const p=await ctx.newPage(),errors=[];
    p.on('pageerror',e=>errors.push(String(e)));p.on('console',m=>{if(m.type()==='error')console.error(m.text())});
@@ -56,6 +57,8 @@ const authKey='vmm.formlab.1';
        fragments:stage?.fragments.records.map(f=>({key:f.key,active:stage.fragments.active.includes(f)})),
        motion:window.obs,workers:workerCuts,inContact:document.getElementById('lab').classList.contains('holding-tissue'),
        busy:!document.getElementById('busy').hidden,
+       cameraPose:stage?.camera.matrixWorld.elements,
+       probeVisible:!document.getElementById('probe').hidden,
        note:document.querySelector('#message').hidden?'':document.querySelector('#message').innerText
      };
    },{id,authKey});
@@ -106,7 +109,7 @@ const authKey='vmm.formlab.1';
     if(['heavyWrong','wrongPull'].includes(test))first=C;
     if(test.startsWith('blade')){
       [start[0],start[1]]=[112,259];[stop[0],stop[1]]=[112,343];
-      if(test==='bladeGrip'||test==='bladeLive')first=[92,316];
+      if(test!=='blade')first=[92,316];
     }
     if(test==='trucLien'){
       const line=await p.evaluate(()=>{
@@ -197,6 +200,52 @@ const authKey='vmm.formlab.1';
       await touch('touchMove',[P(1,[120,344])]);
       await touch('touchEnd');await wait(180);
       const z=await state();assert.ok(z.motion.some(c=>c[0]==='rotate'));assert.ok(z.motion.some(c=>c[0]==='zoom'));assert.equal(z.wounds.length,0);
+    }else if(test==='orbitSlash'||test==='orbitSlashMiss'){
+      // Real regression: a camera orbit already claimed the first
+      // pointer. Hold that pointer down, slash with the later one.
+      assert.equal(checks[0][2],null,'orbit must begin in air, not with a tissue handle');
+      const pos=[[88,359],[97,361],[104,366],[112,366]];
+      await downA();
+      await touch('touchMove',[P(1,pos[0])]);
+      await touch('touchMove',[P(1,pos[1])]);
+      await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      let q=await state();const navBefore=q.motion.length,poseBefore=q.cameraPose;
+      assert.equal(navBefore,2);assert(q.motion.every(c=>c[0]==='rotate'));
+      assert.equal(q.wounds.length,0,'one-finger camera motion never attacks');
+      assert.equal(q.raw,null);
+      const air=test==='orbitSlashMiss'&&await p.evaluate(()=>{
+        for(const y of [153,185,220,278,347,392]){
+          const clear=Array.from({length:21},(_,i)=>[40+i*4,y+i/20]).every(([x,py])=>
+            !meshHit(x,py)&&document.elementFromPoint(x,py)?.id==='scene');
+          if(clear)return [[40,y],[120,y+1]];
+        }
+        return null;
+      });
+      if(test==='orbitSlashMiss')assert(air,'visible empty stroke path on Trúc Liên');
+      const [from,to]=air||[start,stop];
+      const t=Date.now()/1000;
+      await touch('touchStart',[P(1,pos[1]),P(2,from)],t);
+      for(let i=1;i<=5;i++){
+        const b=from.map((x,k)=>x+(to[k]-x)*i/5),a=pos[Math.min(i+1,pos.length-1)];
+        await touch('touchMove',[P(1,a),P(2,b)],t+.060*i);
+      }
+      q=await state();console.log('claimed orbit to slash',q.motion,q.raw,q.clipped);
+      assert(q.raw,'late B must get a 3D slash even while orbit A was moving');
+      assert.equal(q.motion.length,navBefore,'A must stop moving the view during the cut');
+      assert(Math.max(...q.cameraPose.map((x,i)=>Math.abs(x-poseBefore[i])))<1e-8,
+        'the visible pose must not drift during a stroke');
+      if(test==='orbitSlash'){assert(q.clipped,'trunk really intersected');}
+      else assert.equal(q.clipped,null,'miss shows wind without a tissue mark');
+      await touch('touchEnd',[P(2,to)]);
+      q=await state();
+      assert.equal(q.wounds.length,test==='orbitSlash'?1:0);assert.equal(q.edits.length,0);
+      const last=pos.at(-1),after=[last[0]+2,last[1]-1];
+      await touch('touchMove',[P(1,after)]);
+      q=await state();
+      assert.deepEqual(q.motion.slice(navBefore),[['rotate',2/704,-1/704]],'A resumes from its most recent location');
+      await touch('touchEnd',[P(1,after)]);
+      q=await state();assert.deepEqual(q.motion.slice(navBefore),[['rotate',2/704,-1/704]],'release cannot ghost click or orbit');
+      assert.equal(q.probeVisible,false,'releasing a previously active orbit must not display a tap probe');
     }else if(test==='resume'){
       first=B;await downA();
       assert.ok((await state()).inContact,'initial hold touches actual trunk');
@@ -249,8 +298,10 @@ const authKey='vmm.formlab.1';
           await wait(film?700:160);await save('carry');
           assert.equal((await state()).held,a.held);
         }
-        await touch('touchEnd');await wait(1200);
-        assert.equal((await state()).held,null);
+        if(test==='bladeRegrab'){
+          await require('./fragment-drop-browser.cjs')({p,state,touch,P,save});
+        }else await touch('touchEnd');
+        await wait(1200);assert.equal((await state()).held,null);
       }else if(test==='tapMiss'){
         await touch('touchStart',[P(1,first),P(2,B)]);await wait(740);
         await touch('touchEnd',[P(2,B)]);assert.equal((await state()).wounds.length,0);

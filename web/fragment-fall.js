@@ -168,7 +168,28 @@ export function planFragmentFall(input){
     conform:groundAt||R[1]<y0?{local,groundAt}:null};
 }
 
+// A settled piece is already tilted onto a broad face. Releasing a lift
+// without angular impulse must not replay the original cut or rotate the
+// piece back upright. Its x/z and attitude stay fixed, so the first real
+// contact height computed for the held geometry is valid down the whole
+// vertical path. No vertex loops, collision proxy or second rest solve.
+export function planLiftDrop({position,quaternion,contactY,gravity=9.81}){
+  if(position?.length!==3||!position.every(Number.isFinite)||!Number.isFinite(contactY)||
+     contactY>position[1]||quaternion?.length!==4||abs(hypot(...quaternion)-1)>1.e-6||
+     !quaternion.every(Number.isFinite)||!(gravity>0)||!Number.isFinite(gravity))
+    throw new RangeError('Tư thế thả mảnh không hợp lệ.');
+  const duration=sqrt(2*(position[1]-contactY)/gravity);
+  if(!Number.isFinite(duration))throw new RangeError('Đường rơi vượt phạm vi hữu hạn.');
+  return {duration,lift:{position:Array.from(position),quaternion:Array.from(quaternion),contactY,gravity}};
+}
+
 export function fragmentPose(plan,t=Infinity){
+  if(plan.lift){
+    const {position:[x,y,z],quaternion,contactY,gravity}=plan.lift;
+    const settled=t>=plan.duration;
+    const height=settled?contactY:t>0?max(contactY,y-.5*gravity*t*t):y;
+    return {position:[x,height,z],quaternion:quaternion.slice(),settled};
+  }
   const {duration,frames,curvature,groundY,conform}=plan,N=frames.length-1;
   if(!(t>0))return {...clone(frames[0]),settled:false};
   if(t>=duration)return {...clone(frames[N]),settled:true};

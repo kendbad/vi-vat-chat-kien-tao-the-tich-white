@@ -3,6 +3,7 @@
 import * as T from './vendor/three.module.js';
 import {agePhase,validPhase} from './edits.js';
 import {preparePlacement} from './fragment-placement.js';
+import {planLiftDrop} from './fragment-fall.js';
 
 const tissue=new Set(['tree','plant','fantasy','dense']);
 const launchQuaternion=[0,0,0,1];
@@ -202,7 +203,7 @@ export class StageFragments {
   }
   pickBirth(ray,retained,editIndexOrKey){
     const held=this.held;
-    if(!held||editIndexOrKey!==undefined&&editIndexOrKey!==held.editIndex&&editIndexOrKey!==held.key||
+    if(!held||held.carry.pickup||editIndexOrKey!==undefined&&editIndexOrKey!==held.editIndex&&editIndexOrKey!==held.key||
        held.motion.position.toArray().some((v,k)=>v!==held.anchor[k]))return null;
     const found=this.raycast(ray,retained);
     return found?.record===held?found:null;
@@ -221,15 +222,18 @@ export class StageFragments {
     }
     return null;
   }
-  move(record,x,z,sourcePoints){
-    if(record===this.held||!Number.isFinite(x)||!Number.isFinite(z))return false;
+  supportFor(record,sourcePoints){
     if(!record.support){
       // Remove only presentation, not the original geometry's matrices.
       const points=sourcePoints??supportPoints(record.object,this.poseMatrix(record).invert());
       record.support=preparePlacement({points,anchor:record.anchor,
         quaternion:record.motion.quaternion.toArray(),groundY:this.groundY,groundAt:this.groundAt??undefined});
     }
-    const y=record.support.heightAt(x,z);
+    return record.support;
+  }
+  move(record,x,z,sourcePoints){
+    if(record===this.held||!Number.isFinite(x)||!Number.isFinite(z))return false;
+    const y=this.supportFor(record,sourcePoints).heightAt(x,z);
     if(!Number.isFinite(y))return false;
     record.motion.position.set(x,y,z);
     return true;
@@ -240,9 +244,26 @@ export class StageFragments {
   restorePreview(record,position){
     if(record!==this.held&&this.records.includes(record))record.motion.position.copy(position);
   }
+  lift(record){
+    if(!record||!this.layer.visible||this.held||this.active.length||!this.records.includes(record))return false;
+    const pickup=record.motion.position.toArray();
+    if(!worldPivot(pickup))return false;
+    record.carry={pickup,contactY:pickup[1]};
+    this.held=record;
+    return true;
+  }
   previewCarry(record,pivot){
     if(!record||this.held!==record||!this.layer.visible||!worldPivot(pivot))return false;
-    const [x,y,z]=pivot,{launchSupport,restSupport}=record.carry;
+    const [x,y,z]=pivot,{launchSupport,restSupport,pickup}=record.carry;
+    if(pickup){
+      const contactY=this.supportFor(record).heightAt(x,z);
+      // Clip only the downward part of a drag. Reaching under a higher
+      // ledge must not teleport the piece on top of it.
+      if(!Number.isFinite(contactY)||contactY>Math.max(y,record.motion.position.y)+1.e-7)return false;
+      record.carry.contactY=contactY;
+      record.motion.position.set(x,Math.max(y,contactY),z);
+      return true;
+    }
     if(!(y>=Math.max(launchSupport.heightAt(x,z),restSupport.heightAt(x,z))))return false;
     record.motion.position.fromArray(pivot);
     return true;
@@ -251,9 +272,12 @@ export class StageFragments {
     if(!record||this.held!==record||!Number.isFinite(elapsed)||elapsed<0)return null;
     const pivot=record.motion.position.toArray();
     if(!worldPivot(pivot))return null;
-    const moved=pivot.some((v,k)=>v!==record.anchor[k]);
-    const {ordinary,release}=record.carry;
-    const program=this.plan(moved?{...release,releasePosition:pivot}:ordinary);
+    const {ordinary,release,pickup,contactY}=record.carry;
+    // Only a new resting x/z belongs in placementV1. A vertical lift still
+    // falls but does not add a no-op undo entry or duplicate the cut.
+    const moved=pickup?pivot[0]!==pickup[0]||pivot[2]!==pickup[2]:pivot.some((v,k)=>v!==record.anchor[k]);
+    const program=pickup?planLiftDrop({position:pivot,quaternion:record.motion.quaternion.toArray(),contactY}):
+      this.plan(moved?{...release,releasePosition:pivot}:ordinary);
     const end=this.pose(program,Infinity);
     const {key,editIndex,at}=record;
     // One immutable playback for this one record. Other active bodies
@@ -269,6 +293,11 @@ export class StageFragments {
   }
   cancelCarry(record,elapsed=this.elapsed){
     if(!record||this.held!==record||!Number.isFinite(elapsed)||elapsed<0)return null;
+    if(record.carry.pickup){
+      record.motion.position.fromArray(record.carry.pickup);
+      delete record.carry;this.held=null;
+      return null;
+    }
     record.motion.position.fromArray(record.anchor);
     return this.dropCarry(record,elapsed);
   }

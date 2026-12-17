@@ -24,6 +24,7 @@ import {attachInput} from './input.js';
 import {pinchIsBlank} from './pinch-background.js';
 import {createRenderer,compose} from './studio.js';
 import {fragmentOptions,keepDetachedFraming} from './fragments.js';
+import {FragmentPresentationClock} from './fragment-clock.js';
 import {placementAt,withoutPlacements,maxPlacements} from './placements.js';
 import {Recorder,round} from './metrics.js';
 import {mountIcons,icon} from './icons.js';
@@ -39,12 +40,24 @@ const ray=new Raycaster(),point=new Vector2();
 let renderer,s,n,r,adapter;
 let mode='beauty',cut=.5,busy=true,editing=false,counter=0,loadingKey=0;
 let toastTimer,probeTimer,probeKey=0,profileMs=0,workerMs=0,saved=false;
-let lastFrame=null,animateUntil=0,raf=0,fragmentStart=0,holdingPiece=false,holdingTissue=false,previewMove;
+let lastFrame=null,animateUntil=0,raf=0,holdingPiece=false,holdingTissue=false,previewMove;
 const realmClock=new RealmClock({phase:firstPhase,now:performance.now()});
 let timelinePulse=0,timeRun,frameWait,clockEpoch=0,timeLocks=0,timeFault=false;
 let evaluatedPhase=firstPhase,drawnPhase=firstPhase,drawnScope=null;
 let pendingScore=null,tissueInputKind;
-const wind=new WindSlash();
+const wind=new WindSlash(),fragmentClock=new FragmentPresentationClock();
+let oldPrograms=null;
+function finishProgramHandoff(){
+  const release=oldPrograms;oldPrograms=null;release?.();
+}
+function retireStage(stage){
+  if(!stage)return;
+  // Free geometry, textures, probes and shadow targets immediately. Keep
+  // only material program references from the last drawn stage until
+  // compatible programs are acquired by the next real draw.
+  if(oldPrograms||document.hidden||renderer.getContext().isContextLost())stage.dispose();
+  else oldPrograms=stage.dispose({retainPrograms:true});
+}
 const journalDates=new WeakMap();
 function localWoundDates(id,journal){
   if(!journal?.length)return [];
@@ -271,8 +284,9 @@ function canGrabFragment(){
 function refreshInteractionHint(){
   const hint=$('hint'),coarse=matchMedia('(pointer: coarse)').matches;
   if(book.id==='dense'){
-    const text=holdingTissue?'Giữ mô để quan sát':
-      canGrabFragment()?'Giữ và kéo mảnh đã rơi để dời.':
+    const text=holdingPiece?'Kéo lên để nhấc · Buông để rơi':
+      holdingTissue?'Giữ mô để quan sát':
+      canGrabFragment()?'Kéo mảnh đã rơi lên để nhấc.':
       ['beauty','clay'].includes(mode)?'Chạm mô để uốn · Rê để xoay':
       coarse?'Kéo để xoay · Đặt hai ngón cùng lúc rồi chụm để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
     if(hint.textContent!==text)hint.textContent=text;
@@ -280,11 +294,11 @@ function refreshInteractionHint(){
   }
   const touch=holdingTissue?tissueInputKind==='touch':coarse;
   const text=pendingScore?'Đang kiểm tra phần được nắm':
-    holdingPiece?'Kéo mảnh · Thả để đặt':
+    holdingPiece?'Kéo lên để nhấc · Buông để rơi':
     wind.active?'Vuốt nhanh để trảm mạnh · Giữ yên không tăng lực':
     s?.wounds.resolved.some(w=>w.open&&w.hasSurface)?'Nắm phần bị rạch để kéo · Rạch lại nếu cần':
     holdingTissue?(touch?'Giữ một ngón · Rạch bằng ngón kia':'Giữ Shift và kéo để rạch'):
-    canGrabFragment()?'Chạm và kéo mảnh đã rơi để dời.':
+    canGrabFragment()?'Kéo mảnh đã rơi lên để nhấc.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
       coarse?'Giữ một ngón · Rạch bằng ngón kia':'Shift + kéo để trảm · Rê để xoay':
     coarse?'Kéo để xoay · Đặt hai ngón cùng lúc rồi chụm để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
@@ -304,55 +318,16 @@ function sceneRay(x,y,source=s){
 }
 function grabFragment(x,y){
   if(!canGrabFragment()||!sceneRay(x,y))return null;
-  let scene=s,stage=scene.fragments;
+  const scene=s,stage=scene.fragments;
   const hit=stage.pick(ray,scene.model);
-  if(!hit)return null;
+  if(!hit||!stage.lift(hit.record))return null;
   holdingPiece=true;
-  let {record}=hit;
-  const contact=hit.point,original=record.motion.position.clone();
-  record.dragging=true;
-  const plane=new Plane(new Vector3(0,1,0),-contact.y),world=new Vector3();
-  const center=scene.frameCenter.clone(),range=scene.frameRadius*1.5;
-  n.auto=false;n.goal.copy(n.center);n.desired=n.sph.radius;n.frameMoved=true;pressed($('turn'),false);
+  n.holdRenderedOrbit();pressed($('turn'),false);
   ui.classList.add('holding-fragment');
-  dismissProbe();$('message').hidden=true;
-  function update(a,b){
-    if(s!==scene||!sceneRay(a,b)||Math.abs(ray.ray.direction.y)<.002||
-       !ray.ray.intersectPlane(plane,world))return false;
-    const x=original.x+world.x-contact.x,z=original.z+world.z-contact.z;
-    if(Math.hypot(x-center.x,z-center.z)>range)return false;
-    return stage.previewPlacement(record,x,z);
-  }
-  return {
-    refresh(){
-      const rebased=s.fragments.records.find(q=>q.dragging&&q.key===record.key);
-      if(rebased){scene=s;stage=s.fragments;record=rebased;}
-    },
-    move(a,b){previewMove=()=>update(a,b);requestDraw(0);},
-    finish(commit,a,b){
-      previewMove=null;holdingPiece=false;
-      ui.classList.remove('holding-fragment');
-      if(s!==scene){wakeTime();return;}
-      delete record.dragging;
-      const valid=commit&&update(a,b);
-      const p=record.motion.position,meaningful=valid&&
-        Math.hypot(p.x-original.x,p.z-original.z)>Math.max(.000001,scene.radius*.00002);
-      const placed=meaningful?book.placeFragment(record,p.x,p.z):null;
-      if(!placed?.changed){
-        stage.restorePreview(record,original);
-        if(commit&&!valid)toast('Chọn mặt nền trong vùng quanh mẫu.');
-        else if(placed?.reason==='limit')toast('Lịch vị trí đã đầy. Hoàn tác một lần dời để thêm vị trí mới.');
-      }else{
-        invalidatePreview();saved=placed.saved;
-        scene.refreshPlacementFrame();$('undo').disabled=!book.undo;
-        const stamp=agePhase(book.view.growth);
-        toast('Đã đặt mảnh.'+(saved?'':' Chỉ giữ trong phiên này.'));
-        rec.log('moveFragment',{phase:stamp});
-      }
-      renderer.shadowMap.needsUpdate=true;
-      requestDraw(0);paintTime();wakeTime();
-    }
-  };
+  dismissProbe();$('message').hidden=true;refreshInteractionHint();
+  // Pick up at the visible point, not at the mesh pivot. A loose piece and
+  // one just severed under a finger now use the same camera-facing plane.
+  return carryScorePiece(scene,{key:hit.record.key,point:hit.point.toArray()},[x,y]);
 }
 const cameraHitPoint=new Vector3();
 function renderedHit(hit,clip=false){
@@ -515,7 +490,9 @@ function carryScorePiece(scene,match,startScreen){
   const touch=new Vector3().fromArray(match.point),world=new Vector3(),start=record.motion.position.clone();
   const plane=new Plane().setFromNormalAndCoplanarPoint(scene.camera.getWorldDirection(new Vector3()),touch);
   const center=scene.frameCenter.clone(),range=scene.frameRadius*1.5;
-  const movable=(book.current.placementV1?.length??0)<maxPlacements;
+  const pickup=record.carry.pickup;
+  const movable=(book.current.placementV1?.length??0)<maxPlacements||
+    pickup&&placementAt(book.current,record,agePhase(book.view.growth))?.at===agePhase(book.view.growth);
   const origin=startScreen;
   let moved=false;
   if(!movable)toast('Lịch vị trí đã đầy; có thể thả mảnh, nhưng chưa thể lưu chỗ mới.');
@@ -524,8 +501,10 @@ function carryScorePiece(scene,match,startScreen){
       moved=screenGap([a,b],origin)>=2.5;
       if(!moved)return false;
     }
-    if(!movable||s!==scene||!sceneRay(a,b)||!ray.ray.intersectPlane(plane,world))return false;
+    if((!movable&&!pickup)||s!==scene||!sceneRay(a,b)||!ray.ray.intersectPlane(plane,world))return false;
     world.sub(touch).add(start);
+    // Even when the archive is full, a straight lift/drop needs no edit.
+    if(!movable)world.set(start.x,world.y,start.z);
     return world.distanceTo(center)<=range&&stage.previewCarry(record,world.toArray());
   }
   return {
@@ -537,17 +516,17 @@ function carryScorePiece(scene,match,startScreen){
       previewMove=null;holdingPiece=false;ui.classList.remove('holding-fragment');
       if(s!==scene){paintTime();wakeTime();return;}
       if(normal)update(a,b);
-      const elapsed=Math.max(0,(performance.now()-fragmentStart)*.001);
-      const drop=normal?stage.dropCarry(record,elapsed):stage.cancelCarry(record,elapsed);
+      const drop=normal?stage.dropCarry(record):stage.cancelCarry(record);
       if(drop?.moved){
         const stored=book.placeFragment(record,drop.x,drop.z);
         if(stored.changed){
           invalidatePreview();saved=stored.saved;
-          toast(saved?'Đã đặt mảnh.':'Đã đặt mảnh; trình duyệt chưa lưu, chỉ giữ trong phiên này.');
+          toast(saved?'Đã thả mảnh.':'Đã thả mảnh; trình duyệt chưa lưu, chỉ giữ trong phiên này.');
           rec.log('moveFragment',{phase:agePhase(book.view.growth)});
         }
       }
-      if(drop&&matchMedia('(prefers-reduced-motion: reduce)').matches)stage.step(elapsed+drop.duration);
+      if(drop&&matchMedia('(prefers-reduced-motion: reduce)').matches)
+        stage.step(fragmentClock.seek(stage.elapsed+drop.duration));
       scene.refreshPlacementFrame();$('undo').disabled=!book.undo;
       renderer.shadowMap.needsUpdate=true;requestDraw(0);paintTime();wakeTime();
     }
@@ -555,7 +534,7 @@ function carryScorePiece(scene,match,startScreen){
 }
 function touchTissue(x,y,kind){
   if(book.id==='dense')return touchDense(x,y);
-  return touchLiving(x,y,kind,false);
+  return touchLiving(x,y,kind);
 }
 const screenGap=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 function pinHit(pin){
@@ -636,16 +615,19 @@ function sameWoundSurface(pin,hit){
   return ids.filter(i=>face.includes(i)).length>=2&&
     hit.point.distanceTo(new Vector3().fromArray(pin.point))<=Math.max(1e-8,longest*1e-5);
 }
-function touchLiving(x,y,kind,blankAnchor){
+function touchLiving(x,y,kind,anchor){
+  const neutral=anchor==='blank'||anchor==='orbit';
   if(!s||!n||!living(book.id)||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||pendingScore||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
-  if(blankAnchor&&(!book.canPrune||realmClock.rate<0||s.fragments.active.length))return null;
-  let hit=organicHit(x,y,null,blankAnchor),response=blankAnchor?null:touchHandle(hit);
-  if(blankAnchor?hit!==false:!response)return null;
+  if(neutral&&(!book.canPrune||realmClock.rate<0||s.fragments.active.length))return null;
+  // Orbit has already won this pointer. It is a neutral anchor, not a
+  // new hold merely because the camera moved tissue under that finger.
+  let hit=anchor==='orbit'?false:organicHit(x,y,null,neutral),response=neutral?null:touchHandle(hit);
+  if(neutral?hit!==false:!response)return null;
   const id=book.id,scope=phaseScope(),viewMode=mode;
-  const initialGrip=blankAnchor?null:{screen:[x,y],target:tissueTarget(id,hit,response,s.radius),response};
-  const plane=blankAnchor?null:new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
+  const initialGrip=neutral?null:{screen:[x,y],target:tissueTarget(id,hit,response,s.radius),response};
+  const plane=neutral?null:new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
   const world=new Vector3();let force;
   let latest=[x,y],trace,attempt,ticket,carry,dual=false,handedOff=false,live=true,tipGrip;
   const valid=()=>!!s&&!document.hidden&&phaseScope()===scope&&mode===viewMode&&
@@ -783,7 +765,7 @@ function touchLiving(x,y,kind,blankAnchor){
   return {
     refresh(){
       if(carry){carry.refresh();return;}
-      if(blankAnchor||!initialGrip||!live||ticket||handedOff)return;
+      if(neutral||!initialGrip||!live||ticket||handedOff)return;
       response?.restore();
       // The same material face may move as the canopy grows. Do not
       // transfer bending to a newly visible, unrelated leaf under it.
@@ -816,7 +798,8 @@ function touchLiving(x,y,kind,blankAnchor){
     startScore(a,b,isDual,stamp){
       if(!tracking()||ticket||trace||carry||handedOff)return false;
       restore();attempt=null;dual=isDual;
-      if(!isDual)tipGrip=null;
+      if(isDual)n.holdRenderedOrbit();
+      else tipGrip=null;
       const sample=scoreSampler(id,{reach:0});
       trace=new SweptScore([a,b],sample,{
         kind,segmentCuts:sample.cuts,maxSpan:Math.hypot(cv.clientWidth,cv.clientHeight)
@@ -855,7 +838,7 @@ function touchLiving(x,y,kind,blankAnchor){
         if(attempt.outward(latest))requestScore(attempt);
         return;
       }
-      if(blankAnchor||handedOff)return;
+      if(neutral||handedOff)return;
       previewMove=()=>response&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
@@ -995,6 +978,7 @@ function draw(ms){
   raf=0;if(!s||document.hidden)return;
   const dt=lastFrame===null?1/60:Math.min(.065,Math.max(.00001,(ms-lastFrame)*.001));
   lastFrame=ms;
+  let fading=false;
   try{
     const start=performance.now();
     if(!adapter.grabbing())adapter.update(dt);
@@ -1003,27 +987,38 @@ function draw(ms){
       const update=previewMove;previewMove=null;
       if(update()){renderer.shadowMap.needsUpdate=true;s.wounds.deform();}
     }
-    if(s.fragments.step(Math.max(0,(ms-fragmentStart)*.001))){
+    const falling=s.fragments.active.length>0;
+    if(s.fragments.step(fragmentClock.frame(ms,falling))){
       renderer.shadowMap.needsUpdate=true;
-      if(!s.fragments.active.length)refreshInteractionHint();
+      if(!s.fragments.active.length){
+        fragmentClock.pause();
+        s.refreshPlacementFrame();paintTime();
+      }
     }
     const before=performance.now();
-    if(wind.step(s,ms,matchMedia('(prefers-reduced-motion: reduce)').matches))requestDraw(0);
-    renderer.render(s.scene,s.camera);
+    fading=wind.step(s,ms,matchMedia('(prefers-reduced-motion: reduce)').matches);
+    try{renderer.render(s.scene,s.camera);}
+    finally{finishProgramHandoff();}
     rec.tick(ms,before-start,performance.now()-before);
     if(!renderer.getContext().isContextLost()){
       drawnScope=phaseScope();drawnPhase=evaluatedPhase;
       refreshInteractionHint();wakeTime();
     }
-  }catch(e){screenError(e);return;}
+  }catch(e){finishProgramHandoff();screenError(e);return;}
   if(++counter%18===0){
     if(rec.active)$('perf').querySelector('span').textContent=(rec.fps?rec.fps+' FPS · ':'')+formatTime(rec.clock);
     if(panel.open)readPerformance();
   }
   // No re-rendering still samples while idle. Explicit profiling locks the
   // display loop on; the log records only the contiguous active interval.
-  if(rec.active||n.flight||n.auto||s.fragments.active.length||ms<animateUntil||(!adapter.grabbing()&&adapter.active?.()))raf=requestAnimationFrame(draw);
-  else {lastFrame=null;rec.pause();}
+  // Effects can request more frames, but never two callbacks for one
+  // display opportunity. Starting a second chain makes a fading slash
+  // repeatedly submit the complete scene with the same rAF timestamp.
+  if(!raf){
+    if(fading||rec.active||n.flight||n.auto||s.fragments.active.length||ms<animateUntil||
+       (!adapter.grabbing()&&adapter.active?.()))raf=requestAnimationFrame(draw);
+    else {lastFrame=null;rec.pause();}
+  }
 }
 
 async function rebuild(id,q,kind='choose',preserve=false,guard,ticket){
@@ -1075,7 +1070,8 @@ async function rebuild(id,q,kind='choose',preserve=false,guard,ticket){
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const animateEditIndex=reduced?-1:editIndex,hold=match?.held===true;
-    const next=compose(result,id,innerWidth/innerHeight,{animateEditIndex,
+    const aspect=innerWidth/innerHeight,keepsView=preserve&&!!n?.frameMoved;
+    const next=compose(result,id,aspect,{animateEditIndex,fitCamera:!keepsView,
       holdEditIndex:hold?editIndex:-1,holdPieceKey:hold?match.key:undefined,
       placement:piece=>placementAt(q,piece,tick)});
     if(preview&&prior&&realmClock.rate>0)next.fragments.adoptPresentation(prior.fragments);
@@ -1089,12 +1085,14 @@ async function rebuild(id,q,kind='choose',preserve=false,guard,ticket){
     const pose=preserve&&n&&(n.frameMoved||preserveCut)?n.pose():null;
     if(pose&&shaping&&!pose.flight&&next.frameRadius/prior.frameRadius<.3&&
        pose.position.distanceTo(next.frameCenter)>next.frameRadius*5){
+      // A large real change still uses the authored default framing.
+      if(keepsView)next.frame(aspect);
       pose.center.copy(next.target);pose.position.copy(next.camera.position);
     }
     const after=performance.now();
     workerMs=received-start;profileMs=after-received;
     s=next;r=result;n=new Navigation(s);evaluatedPhase=raw;
-    if(!preview)fragmentStart=performance.now();
+    if(!preview)fragmentClock.reset();
     const committed=book.commit(id,q,shaping?'seek':kind);
     if(committed!==undefined)saved=committed;
     if(!preview){
@@ -1104,13 +1102,16 @@ async function rebuild(id,q,kind='choose',preserve=false,guard,ticket){
       }
       if(!score)realmClock.hold(raw,performance.now());
     }
-    describe();reframe();
+    describe();
+    // When keeping the actual view, neither scan for a default camera
+    // is useful. The restored pose, fixed aspect and clipping are exact.
     if(pose){n.restore(pose);s.camera.updateMatrixWorld();pressed($('turn'),n.auto);}
+    else reframe();
     s.setMode(mode,cut);updateWounds(raw);
     if(preview)adapter.refresh();
     renderer.shadowMap.needsUpdate=true;
     if(wind.mesh.visible)s.scene.add(wind.mesh);
-    prior?.dispose();
+    retireStage(prior);
     candidate?.settle?.(true);
     candidate=null;
     ui.classList.add('has-scene');
@@ -1340,20 +1341,22 @@ function install(){
   });
   window.addEventListener('resize',resize);
   document.addEventListener('visibilitychange',()=>{
-    rec.pause();lastFrame=null;
-    if(document.hidden){cancelAnimationFrame(raf);raf=0;}
+    rec.pause();lastFrame=null;fragmentClock.pause();
+    if(document.hidden){cancelAnimationFrame(raf);raf=0;finishProgramHandoff();}
     else requestDraw();
     rec.log('visibility',{hidden:document.hidden});
   });
   cv.addEventListener('webglcontextlost',e=>{
-    e.preventDefault();haltTime();cancelPlacement();toast('Ngữ cảnh 3D bị ngắt. Đang chờ khôi phục…',0);
+    e.preventDefault();finishProgramHandoff();haltTime();cancelPlacement();toast('Ngữ cảnh 3D bị ngắt. Đang chờ khôi phục…',0);
   });
   cv.addEventListener('webglcontextrestored',()=>{
     timeFault=false;$('message').hidden=true;renderer.shadowMap.needsUpdate=true;paintTime();requestDraw();wakeTime();
   });
   adapter=attachInput(cv,{
     navigation:()=>n,onTap:tap,onShortcut:shortcut,onGrab:grabFragment,onTissue:touchTissue,
-    canScore:()=>living(book.id),isBlankAt:isBlankTouch,onBlankAnchor:(x,y,kind='touch')=>touchLiving(x,y,kind,true),
+    canScore:()=>living(book.id),isBlankAt:isBlankTouch,
+    onBlankAnchor:(x,y,kind='touch')=>touchLiving(x,y,kind,'blank'),
+    onOrbitAnchor:(x,y)=>touchLiving(x,y,'touch','orbit'),
     onInteraction:()=>{
       dismissProbe();if(n){n.auto=false;pressed($('turn'),false);}
       requestDraw(950);

@@ -123,9 +123,9 @@ export class Inspection {
     }
     this.mode=mode;
   }
-  dispose(){
+  dispose(freeMaterial=m=>m.dispose()){
     this.apply('beauty');
-    for(const m of Object.values(this.mat))m.dispose();
+    for(const m of Object.values(this.mat))freeMaterial(m);
     // GPU attributes detached by mode changes are not reachable during
     // geometry.dispose(); free the alternate attributes through each original geometry.
     for(const [g,d] of this.geos){
