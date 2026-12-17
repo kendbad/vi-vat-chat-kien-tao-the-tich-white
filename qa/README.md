@@ -30,3 +30,22 @@ ffmpeg -framerate 24 -i /tmp/vmm-orbit/%04d.png -an -c:v libx264 -crf 16 -pix_fm
 ~~~
 
 Cuối lệnh render có thể thêm hệ số zoom và vị trí mặt cắt từ 0 đến 1. Phim 144 khung dùng camera Navigation đi vòng và tiến sát, phát 24 hình/giây do ấn định thời gian ngoại tuyến. **Không phải tốc độ render thực, clip ghi từ trình duyệt, bằng chứng iPhone hoặc nghiệm thu gameplay.** Cần đánh giá hình thái bằng mắt; lưới kín không tự bảo đảm mọi điểm nối đẹp, không tự giao hoặc không nháy. Cần kiểm trực tiếp trên Site và iPhone cho giao diện, thao tác cảm ứng, tải lại, hiệu năng và độ ổn định theo thời gian.
+
+
+## Vết rạch, sẹo và tách mảnh trên trình duyệt
+
+Sau khi có Playwright và Chromium dùng cho QA, chạy gói dựng thật trên máy trạm:
+
+~~~sh
+npm run build
+CHROMIUM=/path/to/chromium node qa/wounds-browser.cjs dist
+~~~
+
+Có thể truyền danh sách ca phân cách bằng dấu phẩy ở đối số thứ ba, ví dụ
+`quick,heavyExact,heavyRelease,regrip,heal`. Bộ kiểm khởi tạo Site từ bản dựng
+cục bộ, gửi sự kiện CDP cảm ứng ở khung 390 × 704 và dùng Web Worker thật.
+Kiểm nét sáng qua khoảng trống, vết tại mô, tỉa Thiên Dung sát thân và Trúc Liên,
+nắm lại sau hơn 3 giây, cắt sâu hoặc lặp đúng vết, giữ đúng phía không rơi,
+thả ngón trước khi Worker trả, Diễn hóa khép vết mà không mất sẹo, tải lại và
+Hoàn tác, chuột Shift, thu phóng và loại trừ Bích Tuyền. Không thay bộ giải
+mảnh khi kiểm. Đây không phải xác nhận Safari hoặc hiệu năng iPhone thật.

@@ -31,11 +31,11 @@ function compact(s){
     used[i]=length
     if(length!==i){
       for(const arr of [s.xyz,s.fibre,s.rgb])for(let j=0;j<3;j++)arr[3*length+j]=arr[3*i+j]
-      s.d[length]=s.d[i];s.buds[length]=s.buds[i]
+      s.d[length]=s.d[i];s.buds[length]=s.buds[i];s.ordinals[length]=s.ordinals[i]
     }
     length++
   }
-  s.d.length=s.buds.length=length
+  s.d.length=s.buds.length=s.ordinals.length=length
   s.xyz.length=s.fibre.length=s.rgb.length=length*3
   for(let i=0;i<s.tris.length;i++)s.tris[i]=used[s.tris[i]]
 }
@@ -53,6 +53,10 @@ function asMesh(group,name,data,roughness,parts,kind,sapling){
   geo.setAttribute('color',new THREE.Float32BufferAttribute(data.rgb,3))
   geo.setAttribute('density',new THREE.Float32BufferAttribute(data.d,1))
   geo.setAttribute('bud',new THREE.Uint32BufferAttribute(data.buds,1))
+  // Owner-local identity survives compaction, growth and unrelated cuts.
+  // For wounds we later require all three vertices AND their actual face.
+  if(data.ordinals.some(i=>i>=65536))throw Error('Quá nhiều đỉnh trên cùng một mắt mô.')
+  geo.setAttribute('tissueOrdinal',new THREE.Uint16BufferAttribute(data.ordinals,1))
   geo.setIndex(data.tris)
   geo.computeVertexNormals()
   if(kind==='canopy'){

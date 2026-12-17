@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attachInput} from '../web/input.js';
 
-function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true,regripScore,watchHold=false}={}){
+function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true,regripScore,takeRegrip,watchHold=false}={}){
   const calls=[],capture=new Set(),pans=[];
   globalThis.window=new EventTarget();
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null,querySelectorAll:()=>[]});
@@ -19,6 +19,7 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
     endScore:normal=>calls.push(['end',normal]),
     releaseScoreHold:watchHold?(normal=>calls.push(['released',normal])):undefined,
     regripScore:(x,y)=>regripScore?.(x,y),
+    takeRegrip:(x,y)=>takeRegrip?.(x,y),
     scoreTaken:()=>taken,carrying:()=>carrying
   };
   const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,isBlankAt:blank,onInteraction(){},
@@ -428,4 +429,42 @@ test('single background drag rotates immediately; an established drag cannot bec
     a.pointer('pointerup',{kind,id:1,x:65,at:at+38});
     assert.deepEqual(a.calls,['orbit']);assert.deepEqual(a.pans,[]);
   }
+});
+
+
+test('Shift+primary can start a stroke from genuine open air without panning',()=>{
+  const a=fixture({tissue:false});
+  a.pointer('pointerdown',{shift:true,x:40});
+  a.pointer('pointermove',{shift:true,x:72});
+  a.pointer('pointerup',{shift:true,x:72});
+  assert.deepEqual(a.calls,[['anchor',40,400],['score',40,400,false],['trace',72,400],
+    ['end',true],['finish',true,72,400,'drag']]);
+  assert.deepEqual(a.pans,[]);
+});
+
+test('a second grip candidate can repeat the line or transfer only after an outward pull',()=>{
+  for(const outward of [false,true]){
+    const a=fixture({regripScore:()=> 'trial',takeRegrip:()=>outward}),kind='touch';
+    a.pointer('pointerdown',{id:1,kind,at:100});
+    a.pointer('pointerdown',{id:2,kind,x:200,at:320});
+    a.pointer('pointermove',{id:2,kind,x:217,at:334});
+    assert.deepEqual([...a.capture],[1,2]);
+    a.pointer('pointerup',{id:2,kind,x:217,at:347});
+    assert.deepEqual(a.calls,outward?
+      [['score',200,400,true],['trace',217,400],['end',false],['move',217,400],['finish',true,217,400,'drag']]:
+      [['score',200,400,true],['trace',217,400],['end',true]]);
+    a.pointer('pointerup',{id:1,kind,at:353});
+  }
+});
+
+test('a near-simultaneous pinch takes no wound regrip candidate even over scored leaves',()=>{
+  let picks=0;
+  const a=fixture({regripScore:()=>{picks++;return 'trial';},takeRegrip:()=>true}),kind='touch';
+  a.pointer('pointerdown',{id:1,kind,x:100,at:110});
+  a.pointer('pointerdown',{id:2,kind,x:180,at:133});
+  a.pointer('pointermove',{id:2,kind,x:190,at:155});
+  a.pointer('pointermove',{id:1,kind,x:90,at:170});
+  assert.equal(picks,0);
+  assert(a.calls.includes('pinch'));
+  assert(!a.calls.some(v=>v[0]==='score'));
 });

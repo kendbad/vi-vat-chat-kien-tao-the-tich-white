@@ -5,8 +5,8 @@ const finite=p=>p?.length===2&&p.every(Number.isFinite);
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 
 export class ScoreDwell {
-  constructor({now=()=>performance.now(),schedule=(f,ms)=>setTimeout(f,ms),clear=id=>clearTimeout(id)}={}){
-    Object.assign(this,{now,schedule,clear});
+  constructor({now=()=>performance.now(),schedule=(f,ms)=>setTimeout(f,ms),clear=id=>clearTimeout(id),duration=scoreHoldMs}={}){
+    Object.assign(this,{now,schedule,clear,duration});
     this.job=null;
   }
   get pending(){return this.job!==null;}
@@ -18,14 +18,14 @@ export class ScoreDwell {
     if(!token||!finite(point)||typeof onHold!=='function'){this.cancel();return false;}
     if(this.job?.token===token&&distance(point,this.job.point)<=scoreHoldSlop)return true;
     this.cancel();
-    const job=this.job={token,point:[...point],until:this.now()+scoreHoldMs};
+    const job=this.job={token,point:[...point],until:this.now()+this.duration};
     const finish=()=>{
       if(this.job!==job)return;
       const left=job.until-this.now();
       if(left>0){job.timer=this.schedule(finish,Math.ceil(left));return;}
       this.job=null;onHold(job);
     };
-    job.timer=this.schedule(finish,scoreHoldMs);
+    job.timer=this.schedule(finish,this.duration);
     return true;
   }
 }

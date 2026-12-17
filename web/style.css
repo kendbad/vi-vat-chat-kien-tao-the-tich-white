@@ -336,11 +336,11 @@ summary{color:var(--soft);font-size:.88rem}
 #lab.holding-fragment canvas{cursor:grabbing}
 
 #lab.holding-tissue canvas{cursor:grabbing}
-#cutScore{position:absolute;inset:0;z-index:4;pointer-events:none;color:#ffe0a7}
+#scoreGesture,#cutScore{position:absolute;inset:0;z-index:4;pointer-events:none;color:#ffd495}
+#scoreGesture{width:100%;height:100%;overflow:hidden}
+#scoreGesture polyline{fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 4px #ffb662)}
+#scoreGesture.waiting{color:#fff3cb}
+#scoreGesture.fading{opacity:0;transition:opacity 240ms ease-out}
 #cutScore svg{width:100%;height:100%;overflow:hidden}
-#cutScore polyline{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:butt;stroke-linejoin:round}
-#cutScore.armed{color:#bdf5d8}
-#cutScore.waiting{color:#fff2ca}
-#cutScore.counting{animation:score-fade var(--score-window,3s) linear forwards}
-@keyframes score-fade{0%,65%{opacity:1}100%{opacity:.32}}
-@media(prefers-reduced-motion:reduce){#cutScore.counting{animation:none}}
+#cutScore polyline{fill:none;stroke:#fff0cf;stroke-width:2.45;stroke-linecap:butt;stroke-linejoin:round}
+@media(prefers-reduced-motion:reduce){#scoreGesture.fading{transition:none}}

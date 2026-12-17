@@ -47,26 +47,19 @@ test('a changed score identity and an invalid input cannot spend time on an olde
   a.arm(next,[20,30]);a.advance(1420);assert.equal(a.fired[0].token,next);
 });
 
-test('the app clears a pending detach mark immediately when the whole interaction is canceled',()=>{
+test('an explicit cancel removes only temporary gesture visuals and revokes the pending ticket',()=>{
   const source=readFileSync(new URL('../web/app.js',import.meta.url),'utf8');
-  const between=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b));
-  const cancelPlacement=between('function cancelPlacement(', 'function sceneRay(');
-  const cancelDetachOnly=between('  function cancelDetachOnly(', '  function watchScoreHold(');
-  const clearScoreTicket=source.includes('function clearScoreTicket(')?
-    between('function clearScoreTicket(', 'function clearArmed('):'function clearScoreTicket(){}';
+  const cancelPlacement=source.slice(source.indexOf('function cancelPlacement('),source.indexOf('function sceneRay('));
   const run=Function(`
-    let ticket={detachOnly:true,done:false},pendingScore=ticket,scoreOverlayTicket=ticket,visible=true;
-    const clearArmed=()=>{},drawScore=()=>{visible=false;scoreOverlayTicket=null;},paintTime=()=>{};
-    ${clearScoreTicket}
+    const wound={id:1,persisted:true};
+    let pendingScore={},visual=true,trail=true,grabbing=true;
+    const drawScore=()=>{visual=false;},clearTrail=()=>{trail=false;};
     ${cancelPlacement}
-    ${cancelDetachOnly}
-    const adapter={cancelGrab:cancelDetachOnly};
+    const adapter={cancelGrab:()=>{grabbing=false;}};
     cancelPlacement();
-    if(pendingScore)throw Error('stale authoring permission');
-    const cleared=!visible;
-    visible=true;scoreOverlayTicket={anotherGesture:true};
-    clearScoreTicket(ticket);
-    return [cleared,visible];
+    return {pendingScore,visual,trail,grabbing,wound};
   `);
-  assert.deepEqual(run(),[true,true],'cancel removes only the current ticket’s visual mark');
+  assert.deepEqual(run(),{pendingScore:null,visual:false,trail:false,grabbing:false,wound:{id:1,persisted:true}});
+  assert.match(source,/if\(!normal&&ticket&&pendingScore===ticket\)pendingScore=null;/);
+  assert.match(source,/gripRequired,canCatch:live/);
 });

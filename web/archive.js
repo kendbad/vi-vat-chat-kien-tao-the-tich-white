@@ -2,6 +2,7 @@ import {catalogue,find,living} from './catalog.js';
 import {validBud,validPhase,firstPhase,legacyViewEnd,agePhase,treeTool,eventLimit,initialAge} from './edits.js';
 import {normalizePlacements,nextPlacement} from './placements.js';
 import {validDenseOrganKey} from './dense-target.js';
+import {cleanWounds} from './wounds.js';
 const key='vmm.formlab.1'; // preserve verified local V1 and V2 material edits
 const seedOk=s=>Number.isInteger(s)&&s>0&&s<=999999999;
 export const initial=(id='tree',seed=1731)=>({seed,growth:initialAge(id,seed),edits:[],
@@ -79,16 +80,18 @@ export function normalize(q,id='tree'){
     if(edits.length>=limit)break;
   }
   const placementV1=legacyTree(id,{...q,edits})?[]:normalizePlacements(q.placementV1,id,seed,edits);
+  const woundV1=cleanWounds(q.woundV1,id);
   const savedAt=agePhase(q.growth);
   // A newer persistent cursor beyond the old domain must be a recorded
   // intervention's date. Viewing farther than that is always ephemeral.
   const savedGrowth=Number.isFinite(q.growth)&&q.growth>=firstPhase/100&&validPhase(savedAt)&&
-    (q.growth<=legacyViewEnd(id)/100||edits.some(e=>e.at===savedAt)||placementV1.some(p=>p.at===savedAt));
+    (q.growth<=legacyViewEnd(id)/100||edits.some(e=>e.at===savedAt)||placementV1.some(p=>p.at===savedAt)||woundV1.some(e=>e.at===savedAt));
   const original=id==='tree'&&q.treeBehavior==='original'&&!edits.some(e=>e.tool);
   const normalized={
     seed,
     growth:savedGrowth?q.growth:base.growth,
     edits,
+    ...(woundV1.length?{woundV1}:{}),
     ...(placementV1.length?{placementV1}:{}),
     ...(original?{treeBehavior:'original'}:{})
   };

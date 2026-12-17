@@ -4,6 +4,7 @@ import * as T from './vendor/three.module.js';
 import { Inspection } from './inspection.js';
 import { StageFragments } from './fragments.js';
 import { planFragmentFall,fragmentPose,settleFragment } from './fragment-fall.js';
+import {woundView} from './wound-surface.js';
 const {Vector3: V, MathUtils: M}=T;
 const views={
   tree:[18,9], plant:[22,13], fantasy:[-24,11],
@@ -125,6 +126,7 @@ export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,
   const scene=new T.Scene(),model=result.object;
   scene.add(model);
   model.updateMatrixWorld(true);
+  const wounds=woundView(scene,model,id);
   const box=new T.Box3().setFromObject(model,true);
   if(box.isEmpty() || !Number.isFinite(box.min.x+box.max.x)) throw Error('Hình thái không có thể tích hữu hạn.');
   const center=box.getCenter(new V()),radius=Math.max(.001,box.getSize(new V()).length()/2);
@@ -223,6 +225,6 @@ export function compose(result,id,aspect=1.6,{animateEditIndex=-1,holdEditIndex,
     lightRig.main.shadow.dispose();
     result.dispose?.();
   }
-  return {scene,camera,target,radius,box,center,get frameRadius(){return frameRadius;},frameCenter,model,ground,environment,lightRig,inspection,fragments,setMode,frame,refreshPlacementFrame,dispose};
+  return {scene,camera,target,radius,box,center,get frameRadius(){return frameRadius;},frameCenter,model,ground,environment,lightRig,inspection,fragments,wounds,setMode,frame,refreshPlacementFrame,dispose};
 }
 

@@ -137,35 +137,41 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       const current=grab;
       if(current.id===e.pointerId||current.second?.id===e.pointerId)return;
       if(e.pointerType==='touch')e.preventDefault();
-      if(current.loose||current.handles.carrying?.())return;
+      if(current.loose||current.handles.carrying?.()||current.handles.scoreTaken?.())return;
       current.touchedPair=true;
-      if(e.pointerType!=='touch'||current.kind!=='touch'||current.second||current.handles.scoreTaken?.()){
-        if(current.enhanced&&(current.score!==null||current.handles.scoreTaken?.()))cancelGrab();
+      if(e.pointerType!=='touch'||current.kind!=='touch'||current.second){
+        if(current.enhanced&&current.score!==null)cancelGrab();
         return;
       }
       const second={id:e.pointerId,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,at:e.timeStamp};
-      const regrip=current.enhanced&&current.handles.regripScore?.(second.x,second.y);
+      const offset=e.timeStamp-current.at;
+      const coDown=!current.started&&!current.paired&&offset>=0&&offset<=coDownMs;
+      const regrip=current.enhanced&&!coDown&&current.handles.regripScore?.(second.x,second.y);
       if(regrip==='ready'){
         // Only the finger on the scored part can pull, carry and drop it.
         parked.add(current.id);
         Object.assign(current,second,{started:false,paired:true});
         canvas.setPointerCapture(second.id);return;
       }
-      const offset=e.timeStamp-current.at;
       // A first pointer already in use is always a grab, never a pinch.
       // Only truly near-co-down contacts wait for movement evidence.
-      const undecided=!regrip&&!current.started&&offset>=0&&offset<=coDownMs;
+      const undecided=!regrip&&coDown;
       if(!current.enhanced&&!undecided)return;
       current.second=second;
       if(regrip==='miss')current.handles.scoreMiss?.('grip');
       else if(undecided)second.trial={ax:current.x,ay:current.y,bx:second.x,by:second.y,bMoves:0,samples:[]};
-      else startSecondScore(current,second);
+      else{
+        second.pullTrial=regrip==='trial';
+        startSecondScore(current,second);
+      }
       canvas.setPointerCapture(second.id);return;
     }
     const enhanced=canScore();
     if(!pointers.size&&e.button===0&&(enhanced||!e.shiftKey)){
       const loose=onGrab?.(e.clientX,e.clientY);
-      const handles=loose||onTissue?.(e.clientX,e.clientY,e.pointerType);
+      const anchor=()=>enhanced&&e.pointerType!=='touch'&&e.shiftKey&&isBlankAt(e.clientX,e.clientY)===true&&
+        onBlankAnchor?.(e.clientX,e.clientY,e.pointerType);
+      const handles=loose||onTissue?.(e.clientX,e.clientY,e.pointerType)||anchor();
       if(handles){
         e.preventDefault();
         grab=newGrab(e.pointerId,e.pointerType,e.clientX,e.clientY,e.timeStamp,handles,enhanced,!!loose);
@@ -207,6 +213,14 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       }
       if(current.score===e.pointerId){
         traceSamples(current,[...e.getCoalescedEvents?.()??[],e]);
+        if(!primary&&second.pullTrial&&current.score===e.pointerId&&current.handles.takeRegrip?.(e.clientX,e.clientY)){
+          // An outward pull is now real. The former anchor remains down
+          // but cannot move the piece held by the newly captured finger.
+          endScore(current,false);
+          parked.add(current.id);
+          Object.assign(current,second,{started:true,paired:true,second:null});
+          current.handles.move(current.x,current.y);
+        }
       }else if(primary&&(current.started||current.paired)){
         current.handles.move(current.x,current.y);
       }

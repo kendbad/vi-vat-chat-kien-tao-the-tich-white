@@ -5,10 +5,17 @@ import {STEM_SCAR_SPAN,BORE_RIM_SPAN} from './living-history.js'
 // No primitive stems, collared tube ends, voxels or per-branch meshes.
 import {axisKey,V,UP,dir,PI,TAU,sin,cos,max,min,pow,abs,mix,sat,smooth,rand} from './living-growth.js'
 export class Skin {
-  xyz=[];rgb=[];d=[];tris=[];fibre=[];buds=[];owner=0
+  xyz=[];rgb=[];d=[];tris=[];fibre=[];buds=[];ordinals=[]
+  #owner=0;#ordinal=0;#end=new Map()
+  get owner(){return this.#owner}
+  set owner(next){
+    if(next===this.#owner)return
+    if(this.#ordinal)this.#end.set(this.#owner,this.#ordinal)
+    this.#owner=next;this.#ordinal=this.#end.get(next)||0
+  }
   add(p,c,d,f=0,h=0,k=0){
     this.xyz.push(p.x,p.y,p.z);this.rgb.push(c[0],c[1],c[2]);this.d.push(d)
-    this.fibre.push(f,h,k);this.buds.push(this.owner)
+    this.fibre.push(f,h,k);this.buds.push(this.owner);this.ordinals.push(this.#ordinal++)
     return this.d.length-1
   }
   pos(i){return V().fromArray(this.xyz,i*3)}
