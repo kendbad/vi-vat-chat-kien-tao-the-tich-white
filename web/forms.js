@@ -134,7 +134,10 @@ export function makeForm(id,opts={},frames){
   if(cache)frames.save(cache.finish({coreMesh:object.getObjectByName(names[0]),coreVolume:core,
     leafMesh:object.getObjectByName(names[1]),bloomMesh:object.getObjectByName(names[2]),
     bloomVolume:spore,lines,stain,stats}))
-  if(patch)frames?.mark?.('single-leaf')
+  if(patch){
+    frames?.save?.(patch.retain())
+    frames?.mark?.('single-leaf')
+  }
   const phase=w.previewPhase??w.phase
   const beforeAge=phase<100,recovery=stats.scarMaturity||stats.woundMaturity||0
   let evolution

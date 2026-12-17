@@ -21,7 +21,7 @@ self.onmessage=({data:d})=>{
     if(!d.guard&&!d.deferProbe)sample=null;
     let frame=null,rebuildScope;
     const journal=d.options?.edits;
-    const mightPatch=journal?.length===1&&journal[0]?.sectionV1?.layer==='leaf';
+    const mightPatch=acceptedFrame&&journal?.length===acceptedFrame.count+1&&journal.at(-1)?.sectionV1?.layer==='leaf';
     // Only one model snapshot. A mismatched preview or skin request is
     // allowed to discard its obsolete cache even if no new view is kept.
     if(!mightPatch)acceptedFrame=null;

@@ -10,6 +10,8 @@ const kinds=new Set(['leaf','fern','blade','fin']);
 const CAP=25*1024*1024;
 const finite=t=>Number.isSafeInteger(t)&&t>=15;
 const noFraction=o=>o.previewPhase==null;
+const editsAt=(journal,phase)=>Array.isArray(journal)&&journal.every(e=>
+  e?.at===phase&&e.tool==null&&e.sectionV1?.layer==='leaf');
 const json=(v)=>JSON.stringify(v,(k,x)=>Object.is(x,-0)?{$negativeZero:true}:x);
 const recipe=(id,o)=>json([id,Object.keys(o).sort().filter(k=>k!=='edits'&&k!=='extractDetached')
   .map(k=>[k,o[k]])]);
@@ -36,7 +38,9 @@ const snapshot=(mesh,volume)=>mesh&&{geometry:mesh.geometry.clone(),volume,
   trunkFaces:mesh.userData.trunkFaces?.slice()};
 
 export function captureLiveFrame(id,opts,w,org){
-  if(!noFraction(opts)||opts.edits?.length||!finite(w.phase)||w.naturalAt===w.phase)return null;
+  const journal=opts.edits??[];
+  if(!noFraction(opts)||!finite(w.phase)||w.naturalAt===w.phase||
+     !editsAt(journal,w.phase)||w.applied!==journal.length)return null;
   const records=new Map();
   return {
     watch(o,c,a,i,attachment,lineStart){
@@ -53,12 +57,12 @@ export function captureLiveFrame(id,opts,w,org){
       };
     },
     finish({coreMesh,coreVolume,leafMesh,bloomMesh,bloomVolume,lines,stain,stats}){
-      if(!coreMesh?.geometry||!leafMesh?.geometry)return null;
-      const body=witness(w),key=recipe(id,opts);
+      if(!coreMesh?.geometry||!leafMesh?.geometry||stats.unresolvedSections)return null;
+      const body=witness(w),key=recipe(id,opts),trail=json(journal);
       const bytes=bytesOf(coreMesh.geometry)+bytesOf(leafMesh.geometry)+bytesOf(bloomMesh?.geometry)+
-        4*(lines.length+stain.length)+body.byteLength+2*key.length+records.size*256;
+        4*(lines.length+stain.length)+body.byteLength+2*(key.length+trail.length)+records.size*256;
       if(bytes>CAP)return null;
-      return {key,body,phase:w.phase,records,core:snapshot(coreMesh,coreVolume),
+      return {key,body,phase:w.phase,trail,count:journal.length,records,core:snapshot(coreMesh,coreVolume),
         leaf:leafMesh.geometry.clone(),flower:snapshot(bloomMesh,bloomVolume),
         lines:Float32Array.from(lines),stain:Float32Array.from(stain),
         stats:{...stats},cuts:w.cuts,applied:w.applied,bytes};
@@ -103,16 +107,32 @@ function locate(a,bud){
   return null;
 }
 
+function shiftRecords(records,target,record,g,lines){
+  const v=g.attributes.position.count-(record.to-record.from);
+  const f=g.index.count-(record.last-record.first),l=lines-(record.lineEnd-record.lineStart);
+  const next=new Map();
+  for(const [key,q] of records){
+    if(!q){next.set(key,q);continue;}
+    const vAfter=q.from>=record.to,fAfter=q.first>=record.last,lAfter=q.lineStart>=record.lineEnd;
+    next.set(key,key===target?{...q,to:q.to+v,last:q.last+f,lineEnd:q.lineEnd+l}:
+      vAfter||fAfter||(lAfter&&l!==0)?{...q,
+        from:q.from+(vAfter?v:0),to:q.to+(vAfter?v:0),
+        first:q.first+(fAfter?f:0),last:q.last+(fAfter?f:0),
+        lineStart:q.lineStart+(lAfter?l:0),lineEnd:q.lineEnd+(lAfter?l:0)}:q);
+  }
+  return next;
+}
+
 export function planLocalLeaf(id,opts,s){
-  const e=opts.edits?.[0],site=e?.sectionV1;
-  if(!s||!opts.extractDetached||!noFraction(opts)||opts.edits?.length!==1||site?.layer!=='leaf'||
-     e.tool!=null||e.at!==s.phase||recipe(id,opts)!==s.key)return null;
+  const journal=opts.edits,e=journal?.at(-1),index=(journal?.length??0)-1;
+  if(!s||!opts.extractDetached||!noFraction(opts)||index!==s.count||e?.sectionV1?.layer!=='leaf'||
+     e.tool!=null||e.at!==s.phase||recipe(id,opts)!==s.key||json(journal.slice(0,-1))!==s.trail)return null;
   const record=s.records.get(e.bud);
   if(!record)return null;
   let witnessed=false;
   return {
     before(w,hit,event,editIndex){
-      if(editIndex!==0||event.bud!==e.bud||!hit.organ||w.phase!==e.at||
+      if(editIndex!==index||event.bud!==e.bud||!hit.organ||w.phase!==e.at||
          hit.organ.type!==record.type||!sameWitness(w,s.body))return null;
       const before=makeOrgans(w),localStats={organs:0};
       before.emit(hit.organ,record.c,hit.a,record.i,localStats,()=>{},record.attachment);
@@ -128,19 +148,27 @@ export function planLocalLeaf(id,opts,s){
       if(!witnessed||w.phase!==s.phase||w.cuts!==s.cuts+1||w.applied!==s.applied+1||
          !sameWitness(w,s.body))return null;
       const host=locate(w.base,e.bud);
-      if(!host||host.o.type!==record.type||host.o.sections?.length!==1||host.o.sections[0].elapsed!==0)return null;
+      const newest=host?.o.sections?.at(-1);
+      if(!host||host.o.type!==record.type||newest?.elapsed!==0||json(newest.site)!==json(e.sectionV1))return null;
       const stats={organs:0},lines=[],stain=[],org=makeOrgans(w),{lineStart,lineEnd}=record;
       org.emit(host.o,record.c,host.a,record.i,stats,(a,b,color)=>{
         lines.push(a.x,a.y,a.z,b.x,b.y,b.z);stain.push(...color,...color);
       },record.attachment);
-      if(stats.sections!==1||stats.organs!==1||stats.unresolvedSections||org.bloom.d.length)return null;
+      if(stats.sections!==host.o.sections.length||stats.organs!==1||stats.unresolvedSections||org.bloom.d.length)return null;
       const materialKind=id==='tree'?'canopy':id==='plant'?'blade':'comb';
-      const leaf=spliceLeaf(s.leaf,renderTissueGeometry(org.leaf,materialKind),record);
+      const minted=renderTissueGeometry(org.leaf,materialKind);
+      const leaf=spliceLeaf(s.leaf,minted,record);
       if(!leaf)return null;
-      return {core:s.core,leaf,bloom:s.flower,
-        stats:{...s.stats,cuts:s.stats.cuts+1,editsApplied:s.stats.editsApplied+1,sections:1},
-        lines:splice(s.lines,lineStart,lineEnd,lines),
-        stain:splice(s.stain,lineStart,lineEnd,stain)};
+      const nextLines=splice(s.lines,lineStart,lineEnd,lines),nextStain=splice(s.stain,lineStart,lineEnd,stain);
+      const nextStats={...s.stats,cuts:s.stats.cuts+1,editsApplied:s.stats.editsApplied+1,
+        sections:(s.stats.sections??0)+1};
+      const trail=json(journal),bytes=s.bytes-bytesOf(s.leaf)+bytesOf(leaf.geometry)+
+        4*(nextLines.length+nextStain.length-s.lines.length-s.stain.length)+2*(trail.length-s.trail.length);
+      const retain=()=>bytes<=CAP?{...s,bytes,trail,count:index+1,cuts:w.cuts,applied:w.applied,
+        records:shiftRecords(s.records,e.bud,record,minted,lines.length),
+        leaf:leaf.geometry.clone(),lines:Float32Array.from(nextLines),stain:Float32Array.from(nextStain),
+        stats:{...nextStats}}:null;
+      return {core:s.core,leaf,bloom:s.flower,stats:nextStats,lines:nextLines,stain:nextStain,retain};
     }
   };
 }
