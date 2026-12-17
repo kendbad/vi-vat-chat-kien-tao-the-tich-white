@@ -266,13 +266,13 @@ function refreshInteractionHint(){
     holdingPiece?'Kéo mảnh · Thả để đặt':
     armedScore?'Nắm phần muốn tách rồi kéo ra':
     holdingTissue?($('cutScore').hidden?
-      touch?'Giữ cây · Rạch phần muốn tách bằng ngón kia':'Giữ Shift và kéo để rạch':
+      touch?'Giữ một ngón · Rạch bằng ngón kia':'Giữ Shift và kéo để rạch':
       touch?($('cutScore').classList.contains('waiting')?
         'Giữ yên để tách và thả · Nhấc để nắm lại':'Nhấc ngón rạch · Nắm phần muốn tách'):
         'Rạch rồi nhả Shift'):
     canGrabFragment()?'Chạm và kéo mảnh đã rơi để dời.':
     touchableStudy()&&['beauty','clay'].includes(mode)?
-      coarse?'Giữ cây · Rạch phần muốn tách bằng ngón kia':'Shift + kéo để rạch · Kéo nền trống để xoay':
+      coarse?'Giữ một ngón · Rạch bằng ngón kia':'Shift + kéo để rạch · Kéo nền trống để xoay':
     coarse?'Kéo để xoay · Đặt hai ngón cùng lúc rồi chụm để thu phóng':'Kéo để xoay · Cuộn để thu phóng · Chạm để đo';
   if(hint.textContent!==text)hint.textContent=text;
 }
@@ -534,14 +534,20 @@ function carryScorePiece(scene,match){
 }
 function touchTissue(x,y,kind){
   if(book.id==='dense')return touchDense(x,y);
+  return touchLiving(x,y,kind,false);
+}
+function touchLiving(x,y,kind,blankAnchor){
   if(!s||!n||!living(book.id)||(busy&&!timeRun)||document.hidden||n.flight||
      panel.open||pendingScore||drawnScope!==phaseScope()||drawnPhase!==evaluatedPhase||
      !['beauty','clay'].includes(mode))return null;
-  const hit=organicHit(x,y),response=touchHandle(hit);
-  if(!response)return null;
+  // A background anchor holds the view, not an organ. Only the tip can
+  // supply visible tissue for a score or a later grip on its fragment.
+  if(blankAnchor&&(!book.canPrune||realmClock.rate<0||s.fragments.active.length))return null;
+  const hit=organicHit(x,y,null,blankAnchor),response=blankAnchor?null:touchHandle(hit);
+  if(blankAnchor?hit!==false:!response)return null;
   const id=book.id,scope=phaseScope(),displayed=currentTime(),source=s,viewMode=mode,session={};
-  const initialGrip={screen:[x,y],target:tissueTarget(id,hit,response,source.radius),response};
-  const plane=new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
+  const initialGrip=blankAnchor?null:{screen:[x,y],target:tissueTarget(id,hit,response,source.radius),response};
+  const plane=blankAnchor?null:new Plane().setFromNormalAndCoplanarPoint(s.camera.getWorldDirection(new Vector3()),hit.point);
   const world=new Vector3(),dwell=new ScoreDwell();
   const near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<=scoreHoldSlop;
   let latest=[x,y],trace,cutResponse,attempt,ticket,carry,heldMark,dual=false,handedOff=false,live=true;
@@ -552,7 +558,7 @@ function touchTissue(x,y,kind){
     const direct=mark.session===session&&!mark.dual;
     const depthSupport=mark.end.target.part==='Lõi gỗ · vỏ già'||
       mark.end.target.part==='Thân · mạch nước'||mark.end.target.part==='Trục cộng sinh';
-    if(!valid()||!grip.target||mark.scope!==scope||mark.source!==source||
+    if(!valid()||!grip?.target||mark.scope!==scope||mark.source!==source||
        !direct&&!depthSupport&&ownerOf(grip.target)!==mark.end.owner)return false;
     const outward=scorePull(mark.line,origin,kind);
     if(!outward)return false;
@@ -566,7 +572,7 @@ function touchTissue(x,y,kind){
   ui.classList.add('holding-tissue');dismissProbe();$('message').hidden=true;paintTime();
   const restore=()=>{
     previewMove=null;
-    if(response.restore())renderer.shadowMap.needsUpdate=true;
+    if(response?.restore())renderer.shadowMap.needsUpdate=true;
   };
   function releaseScoreHold(normal){
     const mark=heldMark;heldMark=null;
@@ -652,7 +658,7 @@ function touchTissue(x,y,kind){
       latest=screen;handedOff=true;return 'ready';
     },
     startScore(a,b,isDual){
-      if(!tracking()||ticket||trace||carry||handedOff||!initialGrip.target)return false;
+      if(!tracking()||ticket||trace||carry||handedOff||!(initialGrip?.target||blankAnchor&&isDual))return false;
       if(isDual){previewMove=null;clearArmed();attempt=null;}
       // The second finger may score a real supporting neck, which does
       // not necessarily share the gripped organ's bud. Its whole trail
@@ -660,7 +666,7 @@ function touchTissue(x,y,kind){
       const candidateResponse=isDual?{reach:0}:response,screen=[a,b];
       let sample=scoreSampler(id,candidateResponse),first=sample(screen);
       if(!first||first.air&&!isDual)return false;
-      if(isDual&&response.move(world.set(0,0,0))){
+      if(isDual&&response?.move(world.set(0,0,0))){
         // Return from temporary bending before pinning the score. If the
         // same screen point no longer hits the same tissue, do not retarget.
         renderer.shadowMap.needsUpdate=true;requestDraw(0);
@@ -678,7 +684,7 @@ function touchTissue(x,y,kind){
     },
     scoreMiss(reason){
       toast(reason==='path'?'Nét rạch bị gián đoạn. Thử lại trên đúng phần mô.':
-        reason==='grip'?'Nắm đúng phần vừa rạch để kéo ra.':'Đã giữ cây. Đặt ngón thứ hai lên phần muốn rạch.');
+        reason==='grip'?'Nắm đúng phần vừa rạch để kéo ra.':'Giữ ngón đầu. Rạch qua phần cần tách bằng ngón kia.');
     },
     scoreMove(a,b){
       if(ticket?.detachOnly)return !!ticket.done||pendingScore===ticket&&near([a,b],ticket.tip);
@@ -717,7 +723,7 @@ function touchTissue(x,y,kind){
         if(attempt.outward(latest))requestScore(attempt);
         return;
       }
-      if(handedOff||armedScore?.dual&&armedScore.session===session)return;
+      if(blankAnchor||handedOff||armedScore?.dual&&armedScore.session===session)return;
       previewMove=()=>s===source&&sceneRay(a,b)&&!!ray.ray.intersectPlane(plane,world)&&
         response.move(world.sub(hit.point));
       requestDraw(0);
@@ -1198,7 +1204,7 @@ function install(){
   });
   adapter=attachInput(cv,{
     navigation:()=>n,onTap:tap,onShortcut:shortcut,onGrab:grabFragment,onTissue:touchTissue,
-    canScore:()=>living(book.id),isBlankAt:isBlankTouch,
+    canScore:()=>living(book.id),isBlankAt:isBlankTouch,onBlankAnchor:(x,y)=>touchLiving(x,y,'touch',true),
     onInteraction:()=>{
       if(armedScore||pendingScore)cancelPlacement();
       dismissProbe();if(n){n.auto=false;pressed($('turn'),false);}

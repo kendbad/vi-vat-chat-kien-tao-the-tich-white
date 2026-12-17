@@ -1,7 +1,7 @@
 // Pointer, multitouch and keyboard adapter. No camera access or tracker.
 // A held specimen and the transient cutting tip can be different pointers.
 const scoreReleaseSlop=2, coDownMs=48;
-export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,canScore=()=>true,isBlankAt=()=>false}){
+export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,onGrab,onTissue,onBlankAnchor,canScore=()=>true,isBlankAt=()=>false}){
   const pointers=new Map(),keys=new Set(),parked=new Set(),releases=[];
   const pads={move:[0,0],look:[0,0]};
   let gesture=null,freeTrial=null,pairConsumed=false,grab=null,parkedFinish=null,lastTap=0,lastX=0,lastY=0;
@@ -10,6 +10,10 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
     lastTap=twice?0:t;lastX=x;lastY=y;
     callback?.(x,y,!!twice);
   }
+  const newGrab=(id,kind,x,y,at,handles,enhanced,loose=false)=>({
+    id,kind,enhanced,handles,sx:x,sy:y,x,y,at,loose,started:false,score:null,
+    paired:false,touchedPair:false,second:null
+  });
   const finishGrab=(commit,x=grab?.x,y=grab?.y,reason='cancel',stamp)=>{
     if(!grab)return;
     const current=grab;grab=null;
@@ -117,6 +121,18 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
   canvas.addEventListener('pointerdown',e=>{
     if(!navigation())return;
     if(pointers.size>=2||parked.size){if(e.pointerType==='touch')e.preventDefault();return;}
+    // A stationary background finger is a neutral anchor only once a
+    // later tip arrives. Until then, one-finger orbit stays immediate.
+    if(!grab&&!pairConsumed&&pointers.size===1&&e.pointerType==='touch'&&!pointers.has(e.pointerId)){
+      const [[id,a]]=pointers;
+      if(a.blank&&a.d<=3&&e.timeStamp-a.t>coDownMs&&canScore()){
+        const handles=onBlankAnchor?.(a.x,a.y);
+        if(handles){
+          pointers.delete(id);
+          grab=newGrab(id,'touch',a.x,a.y,a.t,handles,true);
+        }
+      }
+    }
     if(grab){
       const current=grab;
       if(current.id===e.pointerId||current.second?.id===e.pointerId)return;
@@ -152,24 +168,23 @@ export function attachInput(canvas,{navigation,onTap,onInteraction,onShortcut,on
       const handles=loose||onTissue?.(e.clientX,e.clientY,e.pointerType);
       if(handles){
         e.preventDefault();
-        grab={id:e.pointerId,kind:e.pointerType,enhanced,handles,sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY,
-          at:e.timeStamp,loose:!!loose,started:false,score:null,paired:false,touchedPair:false,second:null};
+        grab=newGrab(e.pointerId,e.pointerType,e.clientX,e.clientY,e.timeStamp,handles,enhanced,!!loose);
         if(enhanced&&!loose&&e.pointerType!=='touch'&&e.shiftKey&&handles.startScore?.(grab.x,grab.y,false)===true)
           grab.score=grab.id;
         canvas.setPointerCapture(e.pointerId);if(loose||!handles.tap)lastTap=0;return;
       }
     }
     canvas.setPointerCapture(e.pointerId);
-    const touch=e.pointerType==='touch',blank=touch&&isBlankAt(e.clientX,e.clientY)===true;
+    const touch=e.pointerType==='touch',blank=touch&&!pointers.size&&enhanced&&isBlankAt(e.clientX,e.clientY)===true;
     pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:e.timeStamp,d:0,pan:e.button===2||e.shiftKey,touch,blank});
     if(pointers.size===2){
       pairConsumed=true;
       const [a,b]=pointers.values(),offset=b.t-a.t;
-      const mixed=a.touch&&b.touch&&(a.blank!==b.blank)&&offset>=0&&offset<=coDownMs;
-      // If air landed first, the pair might still touch a leaf. Apply
-      // matching intent evidence, not a no-zoom zone, in either order.
-      freeTrial=mixed?{ax:a.x,ay:a.y,bx:b.x,by:b.y}:null;
-      gesture=a.touch&&b.touch&&!freeTrial?pair():null;
+      // The same timing and opposing-motion proof applies everywhere.
+      // A late contact cannot promote an orbit or a hold into a zoom.
+      const coDown=a.touch&&b.touch&&a.d<=3&&offset>=0&&offset<=coDownMs;
+      freeTrial=coDown?{ax:a.x,ay:a.y,bx:b.x,by:b.y}:null;
+      gesture=null;
       for(const p of pointers.values())p.d=99;
       if(e.pointerType==='touch')e.preventDefault();
     }

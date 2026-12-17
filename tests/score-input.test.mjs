@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import {attachInput} from '../web/input.js';
 
 function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>true,validMove=()=>true,regripScore,watchHold=false}={}){
-  const calls=[],capture=new Set();
+  const calls=[],capture=new Set(),pans=[];
   globalThis.window=new EventTarget();
   globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null,querySelectorAll:()=>[]});
   const canvas=Object.assign(new EventTarget(),{clientHeight:852,
     setPointerCapture:id=>capture.add(id),hasPointerCapture:id=>capture.has(id),
     releasePointerCapture:id=>capture.delete(id)});
   let taken=false,carrying=false;
-  const nav={zoom:()=>calls.push('pinch'),pan:()=>{},rotate:()=>calls.push('orbit'),stop(){}};
+  const nav={zoom:()=>calls.push('pinch'),pan:(...p)=>pans.push(p),rotate:()=>calls.push('orbit'),stop(){}};
   const handles={
     move:(x,y)=>calls.push(['move',x,y]),
     finish:(ok,x,y,why,held)=>{calls.push(['finish',ok,x,y,why]);if(watchHold)calls.push(['held',held]);},
@@ -22,6 +22,7 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
     scoreTaken:()=>taken,carrying:()=>carrying
   };
   const adapter=attachInput(canvas,{navigation:()=>nav,canScore:()=>enabled,isBlankAt:blank,onInteraction(){},
+    onBlankAnchor:(x,y)=>{calls.push(['anchor',x,y]);return handles;},
     onTissue:()=>tissue?handles:null,onGrab:()=>loose?{move:handles.move,finish:handles.finish}:null,
     onTap(){},onShortcut(){}});
   function pointer(type,{x=140,y=400,id=1,kind='mouse',shift=false,button=0,at=100}={}){
@@ -35,7 +36,7 @@ function fixture({loose=false,secondary=true,enabled=true,tissue=true,blank=()=>
     Object.assign(e,{code,key:code.startsWith('Shift')?'Shift':'x',shiftKey});
     window.dispatchEvent(e);
   }
-  return {pointer,key,calls,adapter,capture,commit(){taken=carrying=true;}};
+  return {pointer,key,calls,pans,adapter,capture,commit(){taken=carrying=true;}};
 }
 
 test('only Shift+primary arms mouse scoring, Shift release alone only requests a lock',()=>{
@@ -124,7 +125,10 @@ test('two generic touch starts can pinch even when the old blank classifier woul
   a.pointer('pointerdown',{kind,x:220,id:2});
   assert(!a.calls.includes('pinch'),'contact alone is not zoom');
   a.pointer('pointermove',{kind,x:230,id:2});
+  assert(!a.calls.includes('pinch'),'a single moving finger is insufficient');
   a.pointer('pointermove',{kind,x:101,id:1});
+  assert.equal(a.calls.filter(x=>x==='pinch').length,1);
+  a.pointer('pointermove',{kind,x:99,id:1});
   assert.equal(a.calls.filter(x=>x==='pinch').length,2);
   assert(!a.calls.includes('orbit'));
   a.pointer('pointerup',{kind,x:230,id:2});
@@ -347,10 +351,81 @@ test('near-co-down mixed touches use the same opposing-motion evidence when air 
   assert(!a.calls.some(c=>c[0]==='score'));
 });
 
-test('two genuinely blank touch starts still support the ordinary one-moving-finger pinch',()=>{
-  const a=fixture({tissue:false,blank:()=>true}),kind='touch';
-  a.pointer('pointerdown',{kind,id:1,x:120,at:100});
-  a.pointer('pointerdown',{kind,id:2,x:181,at:114});
-  a.pointer('pointermove',{kind,id:2,x:205,at:141});
-  assert.equal(a.calls.filter(c=>c==='pinch').length,1);
+test('simultaneous blank contacts need opposing pinch motion, not one moving finger, translation or jitter',()=>{
+  for(const spread of [-1,1]){
+    const a=fixture({tissue:false}),kind='touch';
+    a.pointer('pointerdown',{kind,id:1,x:120,at:100});
+    a.pointer('pointerdown',{kind,id:2,x:181,at:148});
+    a.pointer('pointermove',{kind,id:2,x:181+spread*12,at:150});
+    a.pointer('pointermove',{kind,id:1,x:120+spread*12,at:155});
+    a.pointer('pointermove',{kind,id:1,x:120-spread,at:161});
+    assert.deepEqual(a.calls,[]);assert.deepEqual(a.pans,[]);
+    a.pointer('pointermove',{kind,id:1,x:120-spread*7,at:170});
+    assert.deepEqual(a.calls,['pinch']);
+    a.pointer('pointerup',{kind,id:2,x:181+spread*12,at:185});
+    a.pointer('pointermove',{kind,id:1,x:89,at:195});
+    a.pointer('pointerup',{kind,id:1,x:89,at:201});
+    assert.equal(a.capture.size,0);assert.deepEqual(a.calls,['pinch']);
+  }
+});
+
+test('a held blank reserves a later tip from air or tissue for scoring and never pans or zooms',()=>{
+  for(const dt of [49,120,3010])for(const start of [170,255]){
+    const a=fixture({tissue:false,blank:x=>x<230}),kind='touch';
+    a.pointer('pointerdown',{kind,id:1,x:84,at:100});
+    a.pointer('pointerdown',{kind,id:2,x:start,at:100+dt});
+    a.pointer('pointermove',{kind,id:2,x:261,at:110+dt});
+    a.pointer('pointermove',{kind,id:1,x:68,at:120+dt});
+    a.pointer('pointermove',{kind,id:2,x:272,at:130+dt});
+    a.pointer('pointerup',{kind,id:2,x:272,at:140+dt});
+    assert.deepEqual(a.calls.filter(c=>c[0]!=='move'),[['anchor',84,400],['score',start,400,true],
+      ['trace',261,400],['trace',272,400],['end',true]]);
+    assert.deepEqual(a.pans,[]);assert.deepEqual([...a.capture],[1]);
+    a.pointer('pointerup',{kind,id:1,x:68,at:150+dt});assert(!a.adapter.active());
+  }
+});
+
+test('a blank anchor supports lift then re-grip, no incidental pull by the anchor, and releases on cancel',()=>{
+  const a=fixture({tissue:false,regripScore:x=>x===263?'ready':null}),kind='touch';
+  a.pointer('pointerdown',{kind,id:1,x:86,at:100});
+  a.pointer('pointerdown',{kind,id:2,x:245,at:215});
+  a.pointer('pointermove',{kind,id:2,x:254,at:231});
+  a.pointer('pointermove',{kind,id:2,x:263,at:241});
+  a.pointer('pointerup',{kind,id:2,x:263,at:246});
+  assert.deepEqual(a.calls.at(-1),['end',true]);
+  a.pointer('pointerdown',{kind,id:3,x:263,at:4000});
+  const prefix=a.calls.length;
+  a.pointer('pointermove',{kind,id:1,x:73,at:4012});
+  a.pointer('pointermove',{kind,id:3,x:280,at:4020});
+  a.pointer('pointercancel',{kind,id:1,x:73,at:4025});
+  assert.deepEqual(a.calls.slice(prefix),[['move',280,400],['finish',false,280,400,'cancel']]);
+  assert.deepEqual(a.pans,[]);assert.equal(a.capture.size,0);assert(!a.adapter.active());
+});
+
+test('late second contact on Bích or non-blank ineligible tissue cannot pan, zoom or score',()=>{
+  for(const enabled of [true,false]){
+    const a=fixture({tissue:false,enabled,blank:()=>!enabled}),kind='touch';
+    a.pointer('pointerdown',{kind,id:1,x:85,at:100});
+    a.pointer('pointerdown',{kind,id:2,x:183,at:211});
+    a.pointer('pointermove',{kind,id:1,x:73,at:232});
+    a.pointer('pointermove',{kind,id:2,x:197,at:240});
+    a.pointer('pointerup',{kind,id:2,x:197,at:250});
+    a.pointer('pointerup',{kind,id:1,x:73,at:270});
+    assert.deepEqual(a.calls,[]);assert.deepEqual(a.pans,[]);assert(!a.adapter.active());
+  }
+});
+
+test('single background drag rotates immediately; an established drag cannot become a pinch or score',()=>{
+  for(const at of [125,260]){
+    const a=fixture({tissue:false}),kind='touch';
+    a.pointer('pointerdown',{kind,id:1,x:65,at:100});
+    a.pointer('pointermove',{kind,id:1,x:80,at:110});
+    assert.deepEqual(a.calls,['orbit']);
+    a.pointer('pointerdown',{kind,id:2,x:165,at});
+    a.pointer('pointermove',{kind,id:1,x:65,at:at+15});
+    a.pointer('pointermove',{kind,id:2,x:181,at:at+20});
+    a.pointer('pointerup',{kind,id:2,x:181,at:at+30});
+    a.pointer('pointerup',{kind,id:1,x:65,at:at+38});
+    assert.deepEqual(a.calls,['orbit']);assert.deepEqual(a.pans,[]);
+  }
 });
